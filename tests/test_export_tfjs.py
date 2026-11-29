@@ -1,0 +1,120 @@
+"""TF.js export: format, weights, unsupported layers, and (with Node.js) parity with Keras."""
+
+import json
+import shutil
+import subprocess
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from src.data.schema import LABELS
+from src.features.vocab import CharVocab
+from src.models.keras_tagger import build_model
+from src.models.predict import KerasTagger, preprocessing_spec
+from src.serving.export_tfjs import (
+    MODEL_JSON,
+    PARITY_FILE,
+    WEIGHTS_FILE,
+    UnsupportedLayerError,
+    export_model,
+    keras_to_tfjs,
+)
+
+ROOT = Path(__file__).resolve().parents[1]
+TEXTS = ["Hi, I'm Maria. Email maria@example.com or call 201-555-1001.", "Server 10.0.0.1 🙂"]
+SMALL = {
+    "cnn_small": {"embed_dim": 8, "filters": 8, "n_layers": 2},
+    "dilated_cnn": {"embed_dim": 8, "filters": 8, "dilations": [1, 2]},
+}
+
+
+def _saved_model(tmp_path: Path, arch: str) -> Path:
+    vocab = CharVocab.fit(TEXTS)
+    model = build_model(arch, vocab.size, 1 + 2 * len(LABELS), **SMALL[arch])
+    spec = preprocessing_spec(vocab, LABELS, 32, 24, {"threshold": 0.5, "word_snap": False})
+    model_dir = tmp_path / f"{arch}-00000000"
+    KerasTagger(model, spec, name=arch).save(model_dir)
+    return model_dir
+
+
+@pytest.mark.parametrize("arch", ["cnn_small", "dilated_cnn"])
+def test_export_writes_a_complete_layers_model(tmp_path, arch):
+    model_dir = _saved_model(tmp_path, arch)
+    out = export_model(model_dir, tmp_path / "web", TEXTS)
+
+    model_json = json.loads((out / MODEL_JSON).read_text())
+    assert model_json["format"] == "layers-model"
+    topology = model_json["modelTopology"]["config"]
+    assert topology["input_layers"] == [["char_ids", 0, 0]]
+    assert topology["output_layers"] == [["tags", 0, 0]]
+    # every non-input layer is wired to existing layers
+    names = {layer["name"] for layer in topology["layers"]}
+    for layer in topology["layers"]:
+        for node in layer["inbound_nodes"]:
+            assert all(src[0] in names for src in node)
+
+    # weights: manifest sizes add up to the binary, names are unique "layer/weight"
+    specs = model_json["weightsManifest"][0]["weights"]
+    n_floats = sum(int(np.prod(s["shape"])) for s in specs)
+    assert (out / WEIGHTS_FILE).stat().st_size == 4 * n_floats
+    assert len({s["name"] for s in specs}) == len(specs)
+    assert all("/" in s["name"] for s in specs)
+
+    # inference settings travel with the model, unchanged
+    assert (out / "preprocessing.json").read_bytes() == (
+        model_dir / "preprocessing.json"
+    ).read_bytes()
+    fixture = json.loads((out / PARITY_FILE).read_text())
+    assert np.asarray(fixture["probs"]).shape[:2] == np.asarray(fixture["ids"]).shape
+
+
+def test_weights_round_trip_in_manifest_order(tmp_path):
+    import keras
+
+    model_dir = _saved_model(tmp_path, "dilated_cnn")
+    model = keras.models.load_model(model_dir / "model.keras")
+    model_json, blob = keras_to_tfjs(model)
+    flat = np.frombuffer(blob, dtype="<f4")
+    offset = 0
+    expected = {
+        f"{layer.name}/{w.name}": w.numpy() for layer in model.layers for w in layer.weights
+    }
+    for spec in model_json["weightsManifest"][0]["weights"]:
+        n = int(np.prod(spec["shape"]))
+        np.testing.assert_array_equal(
+            flat[offset : offset + n].reshape(spec["shape"]), expected[spec["name"]]
+        )
+        offset += n
+    assert offset == flat.size
+
+
+def test_unsupported_layer_is_rejected():
+    import keras
+    from keras import layers
+
+    inputs = keras.Input(shape=(None,), dtype="int32", name="char_ids")
+    x = layers.Embedding(10, 4, name="embed")(inputs)
+    x = layers.Bidirectional(layers.GRU(4, return_sequences=True), name="bigru")(x)
+    model = keras.Model(inputs, layers.Dense(3, activation="softmax", name="tags")(x))
+    with pytest.raises(UnsupportedLayerError, match="bigru"):
+        keras_to_tfjs(model)
+
+
+@pytest.mark.skipif(
+    shutil.which("node") is None or not (ROOT / "web" / "node_modules" / "@tensorflow").exists(),
+    reason="needs Node.js and `npm ci` in web/",
+)
+@pytest.mark.parametrize("arch", ["cnn_small", "dilated_cnn"])
+def test_tfjs_reproduces_keras_probabilities(tmp_path, arch):
+    """Training-serving parity: the browser runtime gives the same per-character probabilities."""
+    out = export_model(_saved_model(tmp_path, arch), tmp_path / "web", TEXTS)
+    proc = subprocess.run(
+        ["node", str(ROOT / "web" / "scripts" / "parity.mjs"), str(out)],
+        capture_output=True,
+        text=True,
+        timeout=300,
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    result = json.loads(proc.stdout.strip().splitlines()[-1])
+    assert result["pass"] and result["argmax_mismatches"] == 0

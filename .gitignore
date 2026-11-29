@@ -40,3 +40,6 @@ mlartifacts/
 
 # Local planning notes (not tracked yet)
 /docs/IMPLEMENTATION_PLAN.md
+
+# Web app dependencies (installed from web/package-lock.json)
+node_modules/

@@ -276,6 +276,7 @@ available as `scripts\run.cmd <target>` (e.g. `scripts\run.cmd train -Config <pa
 | `make train-gpu CONFIG=...` | Train on an NVIDIA GPU in Docker (the GPU route on Windows) |
 | `make hooks` | Install the git pre-commit hooks (ruff, large-file and secret checks) |
 | `make evaluate MODEL=... [SPLIT=test] [DECODE=best]` | Final evaluation of a model or the regex baseline, with the unseen-value slice, as its own MLflow run |
+| `make web-setup` / `make export-web MODEL=...` | Install the web dependencies / export a model to TF.js and check parity with Keras |
 | `make serve` | In-browser redaction demo *(TODO)* |
 | `make monitor` | Monitoring report *(TODO)* |
 
@@ -367,7 +368,13 @@ Details and caveats: [`docs/HOW_TO_RUN.md`](docs/HOW_TO_RUN.md#pausing-and-resum
 
 ## Deployment
 
-TODO
+In progress (checkpoint 4). The browser runs the model with **TensorFlow.js**:
+`make export-web MODEL=e2` writes a TF.js layers model plus the unchanged `preprocessing.json` to
+`artifacts/web_models/<model_version>/`, then checks that TF.js reproduces Keras' per-character
+probabilities (max difference ~1e-6, no change of top tag). The official `tensorflowjs` converter
+cannot be installed next to TensorFlow 2.21, so `src/serving/export_tfjs.py` writes the format
+directly for the layers our models use, and rejects any other layer. CI runs the parity test in
+Node.js. The web app (`make serve`) is TODO.
 
 ## Monitoring
 

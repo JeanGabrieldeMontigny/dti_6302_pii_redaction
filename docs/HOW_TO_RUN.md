@@ -107,6 +107,7 @@ YAML/TOML and private keys. If a hook fixed something, the commit stops: review 
 | `compare` | `reports/experiments/comparison.md`: every model side by side (section 7). `SPLIT=test`: final evaluations | instant |
 | `evaluate` | evaluate `MODEL` on `SPLIT`, with the unseen-value slice, as its own MLflow run (section 7) | E2 on validation: ~1 min |
 | `redact` | redact `TEXT` / `-Text` with a trained model (section 8) | ~5 s |
+| `web-setup` / `export-web` | install the web dependencies / export `MODEL` to TF.js and check parity with Keras (section 8) | ~10 s |
 | `train-gpu` | `train` on an NVIDIA GPU in Docker (section 12) | E2: ~7.6 min/epoch (RTX 5090) vs ~11 on CPU |
 | `hooks` | install the git pre-commit hooks (section 2) | |
 | `pipeline` | every step without Airflow. Trains with `CONFIG` (**default config = slow full model**) | |
@@ -406,6 +407,26 @@ More options (threshold, reading a file or stdin, full JSON output) via
 app will follow: `redacted_text`, `spans` (`start`, `end`, `label`, `score`), `model_version`,
 `latency_ms`. Invalid input (empty text, > 20,000 characters, not a string) is rejected with an error code.
 
+### Export for the browser: `web-setup`, `export-web`
+
+The browser runs the model with TensorFlow.js. Once per clone, install Node.js 20+ (macOS:
+`brew install node` · Windows: `winget install OpenJS.NodeJS.LTS`) and the web dependencies:
+
+```bash
+make web-setup                 # Windows: scripts\run.cmd web-setup   (npm ci in web/)
+make export-web MODEL=e2       # Windows: scripts\run.cmd export-web -Model e2
+```
+
+`export-web` writes `artifacts/web_models/<model_version>/`: `model.json` + `group1-shard1of1.bin`
+(the TF.js layers model), plus the unchanged `preprocessing.json` and `model_card.json`. It then
+runs the **parity check** (`web/scripts/parity.mjs`): TF.js must reproduce Keras' per-character
+probabilities on sample windows (tolerance 1e-4, no change of top tag). Expected:
+`"pass": true` with `max_abs_diff` around 1e-6.
+
+The exporter is our own (`src/serving/export_tfjs.py`): the official `tensorflowjs` converter
+cannot be installed next to TensorFlow 2.21. It supports the layers our models use and rejects
+anything else, so a new architecture must add its mapping and pass parity before deployment.
+
 ---
 
 ## 9. Tests and lint: `test`, `lint`
@@ -552,6 +573,8 @@ of apparent idling, plus a warning saying it "could take 30 minutes"). The resul
 | `data/raw/`, `data/processed/` | dataset + clean splits | no (reproduce with `data`) |
 | `reports/validation/`, `reports/baseline/`, `reports/experiments/`, `reports/evaluation/` | evidence for the report | **yes** |
 | `artifacts/models/<model_version>/` | trained models | no (also in MLflow) |
+| `artifacts/web_models/<model_version>/` | TF.js exports (`export-web`) | no (re-export any time) |
+| `web/node_modules/` | JavaScript dependencies (`web-setup`) | no |
 | `artifacts/checkpoints/` | backups of unfinished training runs (removed when a run completes) | no |
 | `mlflow.db`, `mlartifacts/` | local MLflow runs | no |
 | Docker volume `airflow-state` | Airflow DB/logs, container MLflow runs, models, reports | no |

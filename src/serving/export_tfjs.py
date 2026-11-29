@@ -1,0 +1,232 @@
+"""Export a trained Keras tagger to the TensorFlow.js *layers* format, for in-browser inference.
+
+Why not the official ``tensorflowjs`` converter: its Python package cannot be installed next to
+TensorFlow 2.21 (its TensorFlow Decision Forests dependency needs an incompatible protobuf), and
+it targets Keras 2 models. Our taggers use six layer types that TF.js implements natively, so the
+exporter writes the format directly:
+
+- ``model.json``: ``format: layers-model``, the graph as a Keras-2-style functional config (what
+  ``tf.loadLayersModel`` reads), and a weights manifest.
+- ``group1-shard1of1.bin``: every weight as little-endian float32, in manifest order.
+- ``preprocessing.json`` and ``model_card.json``, copied unchanged: the browser encodes text,
+  windows it and decodes spans with exactly the settings training used.
+
+An unsupported layer raises ``UnsupportedLayerError``: a new architecture (e.g. a recurrent one)
+must add its mapping here and pass the parity check before it can be deployed.
+
+    uv run python -m src.serving.export_tfjs --model e2 [--out artifacts/web_models]
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import shutil
+from pathlib import Path
+
+import numpy as np
+
+from src.models.predict import MODEL_FILE, PREPROCESSING_FILE
+
+WEIGHTS_FILE = "group1-shard1of1.bin"
+MODEL_JSON = "model.json"
+CARD_FILE = "model_card.json"
+PARITY_FILE = "parity_fixture.json"
+
+# Keras 3 config keys kept per layer class (TF.js reads the Keras 2 names, snake_case).
+_LAYER_KEYS = {
+    "Embedding": ("input_dim", "output_dim", "mask_zero"),
+    "Conv1D": (
+        "filters",
+        "kernel_size",
+        "strides",
+        "padding",
+        "dilation_rate",
+        "activation",
+        "use_bias",
+        "data_format",
+    ),
+    "Dropout": ("rate",),
+    "LayerNormalization": ("axis", "epsilon", "center", "scale"),
+    "Add": (),
+    "Dense": ("units", "activation", "use_bias"),
+}
+SUPPORTED_LAYERS = ("InputLayer", *_LAYER_KEYS)
+
+
+class UnsupportedLayerError(ValueError):
+    pass
+
+
+def _inbound(node_args) -> list[list]:
+    """Keras 3 node arguments -> Keras 2 inbound list ``[[layer, node, tensor, {}], ...]``."""
+    found: list[list] = []
+
+    def walk(x):
+        if isinstance(x, dict) and x.get("class_name") == "__keras_tensor__":
+            layer, node, tensor = x["config"]["keras_history"]
+            found.append([layer, node, tensor, {}])
+        elif isinstance(x, list | tuple):
+            for item in x:
+                walk(item)
+
+    walk(node_args)
+    return found
+
+
+def _layer_config(layer: dict) -> dict:
+    cls, src = layer["class_name"], layer["config"]
+    if cls == "InputLayer":
+        shape = src.get("batch_shape") or src.get("batch_input_shape")
+        return {
+            "batch_input_shape": list(shape),
+            "dtype": src.get("dtype", "float32"),
+            "sparse": False,
+            "name": src["name"],
+        }
+    if cls not in _LAYER_KEYS:
+        raise UnsupportedLayerError(
+            f"layer {layer['name']!r} ({cls}) has no TF.js export mapping; supported: "
+            f"{', '.join(SUPPORTED_LAYERS)}"
+        )
+    out = {"name": src["name"], "trainable": src.get("trainable", True), "dtype": "float32"}
+    for key in _LAYER_KEYS[cls]:
+        if key in src:
+            value = src[key]
+            out[key] = list(value) if isinstance(value, tuple) else value
+    if cls == "Dropout":
+        out["noise_shape"] = None
+        out["seed"] = None
+    return out
+
+
+def keras_to_tfjs(model) -> tuple[dict, bytes]:
+    """Return the ``model.json`` dict and the weight bytes for a functional Keras model."""
+    import keras
+
+    cfg = model.get_config()
+    layers = []
+    for layer in cfg["layers"]:
+        inbound = []
+        for node in layer.get("inbound_nodes", []):
+            inbound.append(_inbound(node["args"] if isinstance(node, dict) else node))
+        layers.append(
+            {
+                "class_name": layer["class_name"],
+                "name": layer["name"],
+                "config": _layer_config(layer),
+                "inbound_nodes": inbound,
+            }
+        )
+
+    specs, chunks = [], []
+    for layer in model.layers:
+        for w in layer.weights:
+            value = np.asarray(w.numpy(), dtype="<f4")
+            specs.append(
+                {"name": f"{layer.name}/{w.name}", "shape": list(value.shape), "dtype": "float32"}
+            )
+            chunks.append(value.tobytes(order="C"))
+
+    model_json = {
+        "format": "layers-model",
+        "generatedBy": f"keras {keras.__version__}",
+        "convertedBy": "pii-redaction src.serving.export_tfjs",
+        "modelTopology": {
+            "class_name": "Model",
+            "config": {
+                "name": cfg["name"],
+                "layers": layers,
+                "input_layers": [cfg["input_layers"]]
+                if isinstance(cfg["input_layers"][0], str)
+                else cfg["input_layers"],
+                "output_layers": [cfg["output_layers"]]
+                if isinstance(cfg["output_layers"][0], str)
+                else cfg["output_layers"],
+            },
+            "keras_version": "2.15.0",  # the config dialect TF.js reads, not the training version
+            "backend": "tensorflow",
+        },
+        "weightsManifest": [{"paths": [WEIGHTS_FILE], "weights": specs}],
+    }
+    return model_json, b"".join(chunks)
+
+
+def parity_fixture(model, spec: dict, texts: list[str], n_windows: int = 4) -> dict:
+    """Inputs and Keras outputs that the JavaScript parity check must reproduce."""
+    from src.features.encode import make_windows
+    from src.features.vocab import PAD_ID, CharVocab
+
+    vocab = CharVocab.from_dict(spec["vocab"])
+    windows = np.concatenate(
+        [make_windows(vocab.encode(t), spec["window"], spec["stride"], PAD_ID) for t in texts]
+    )[:n_windows]
+    probs = np.asarray(model.predict_on_batch(windows))
+    return {
+        "window": spec["window"],
+        "ids": windows.astype(int).tolist(),
+        "probs": probs.astype(float).round(6).tolist(),
+    }
+
+
+def export_model(model_dir: Path, out_root: Path, parity_texts: list[str] | None = None) -> Path:
+    """Write the TF.js bundle for ``model_dir`` to ``out_root/<model_version>/``."""
+    import keras
+
+    model = keras.models.load_model(model_dir / MODEL_FILE)
+    model_json, weights = keras_to_tfjs(model)
+    out = out_root / model_dir.name
+    out.mkdir(parents=True, exist_ok=True)
+    (out / MODEL_JSON).write_text(json.dumps(model_json))
+    (out / WEIGHTS_FILE).write_bytes(weights)
+    for name in (PREPROCESSING_FILE, CARD_FILE):
+        if (model_dir / name).exists():
+            shutil.copy2(model_dir / name, out / name)
+    if parity_texts:
+        spec = json.loads((model_dir / PREPROCESSING_FILE).read_text())
+        fixture = parity_fixture(model, spec, parity_texts)
+        (out / PARITY_FILE).write_text(json.dumps(fixture))
+    return out
+
+
+PARITY_TEXTS = [
+    "Hi, I'm Joseph Zarecki. Text me at 727-360-0442 or email josephzarecki55@yahoo.com",
+    "The user name is daxaben_coder. The password is G9t$fR2mXk5. The VPN server is 12.34.56.78.",
+    "Bonjour, je m'appelle Marie Tremblay, NAS 046 454 286, code postal H2X 1Y4. 🙂 Merci!",
+]
+
+
+def main(argv: list[str] | None = None) -> None:
+    from src.config import load_config, resolve_path
+    from src.models.predict import find_model_dir
+
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("--model", default=None, help="model version, experiment prefix or path")
+    parser.add_argument("--out", default=None, help="output root (default: artifacts/web_models)")
+    parser.add_argument(
+        "--check", action="store_true", help="then run the TF.js parity check (needs Node.js)"
+    )
+    args = parser.parse_args(argv)
+    cfg = load_config()
+    root = resolve_path(cfg["artifacts"]["dir"])
+    model_dir = find_model_dir(root / "models", args.model)
+    out = export_model(model_dir, Path(args.out) if args.out else root / "web_models", PARITY_TEXTS)
+    size = (out / WEIGHTS_FILE).stat().st_size
+    print(json.dumps({"model_version": model_dir.name, "out": str(out), "weights_bytes": size}))
+    if args.check:
+        raise SystemExit(check_parity(out))
+
+
+def check_parity(out: Path) -> int:
+    """Run ``web/scripts/parity.mjs`` on an exported bundle; returns its exit code."""
+    import subprocess
+
+    script = Path(__file__).resolve().parents[2] / "web" / "scripts" / "parity.mjs"
+    if shutil.which("node") is None:
+        print("Node.js not found: install Node 20+, then `make web-setup`", flush=True)
+        return 2
+    return subprocess.run(["node", str(script), str(out)]).returncode
+
+
+if __name__ == "__main__":
+    main()

@@ -104,6 +104,12 @@ $Tasks = [ordered]@{
             if ($Model) { $redactArgs += @("--model", $Model) }
             if ($WordSnap) { $redactArgs += "--word-snap" }
             Invoke-Native "uv" ($redactArgs + @($Text)) })
+    "web-setup"           = @("Install the web app's JavaScript dependencies (Node.js 20+)", {
+            Invoke-Native "npm" @("ci", "--prefix", "web") })
+    "export-web"          = @("Export -Model to TF.js + check parity with Keras", {
+            $exportArgs = @("run", "python", "-m", "src.serving.export_tfjs", "--check")
+            if ($Model) { $exportArgs += @("--model", $Model) }
+            Invoke-Native "uv" $exportArgs })
     "hooks"               = @("Install the git pre-commit hooks (once per clone)", {
             Invoke-Native "uv" @("run", "pre-commit", "install") })
     "train-gpu"           = @("Train -Config on the NVIDIA GPU (Docker); see docs/HOW_TO_RUN.md", {

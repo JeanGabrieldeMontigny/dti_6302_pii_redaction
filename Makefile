@@ -72,6 +72,12 @@ compare:  ## Side-by-side comparison of every model (SPLIT=test: final evaluatio
 redact:  ## Redact TEXT="..." with a trained model (MODEL=e2 optional, WORD_SNAP=1 optional)
 	uv run python -m src.serving.redactor $(if $(MODEL),--model $(MODEL)) $(if $(WORD_SNAP),--word-snap) "$(TEXT)"
 
+web-setup:  ## Install the web app's JavaScript dependencies (Node.js 20+; once per clone)
+	npm ci --prefix web
+
+export-web:  ## Export MODEL (version or experiment prefix) to TF.js + check parity with Keras
+	uv run python -m src.serving.export_tfjs --check $(if $(MODEL),--model $(MODEL))
+
 hooks:  ## Install the git pre-commit hooks (once per clone)
 	uv run pre-commit install
 

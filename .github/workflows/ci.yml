@@ -15,6 +15,14 @@ jobs:
           enable-cache: true
       - name: Install
         run: uv sync --locked
+      # Node.js + TF.js: the training-serving parity test runs the exported model in TF.js.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Install web dependencies
+        run: npm ci --prefix web
       - name: Lint
         run: make lint
       - name: Test

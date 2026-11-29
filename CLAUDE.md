@@ -66,6 +66,12 @@ exist on every machine.
 - **Pause/resume:** an interrupted `train` resumes from its last completed epoch, in the same
   MLflow run.
 - **Progress:** `make status` shows the epoch and ETA of a running training.
+- **Browser export:** `make export-web MODEL=...` (`src/serving/export_tfjs.py`, our own
+  exporter: the `tensorflowjs` pip package conflicts with TF 2.21). It writes a TF.js layers
+  model to `artifacts/web_models/<model_version>/`, then `web/scripts/parity.mjs` checks that
+  TF.js reproduces Keras' probabilities. Passes for both architectures (max diff ~1e-6). The
+  pure-JS CPU backend takes ~0.45 s per 512-character window for the dilated CNN, so the
+  browser needs the WebGL/WebGPU or WASM backend to meet the latency goal.
 - **Docker:**
   - Airflow (`airflow-docker-*` targets) logs to a separate MLflow store, UI on port 5001.
   - GPU training (`train-gpu`, NVIDIA only, Windows/Linux) is ~1.5× faster than CPU for E2.
@@ -92,8 +98,8 @@ over-redaction):
 
 Not done yet, roughly in plan order:
 
-- The browser-export (TF.js) spike: the plan said to do it before E2.
-- E3: E2 + BiGRU (check that it converts to TF.js first).
+- E3: E2 + BiGRU. TF.js supports GRU/Bidirectional, but `src/serving/export_tfjs.py` has no
+  mapping for them yet (it raises `UnsupportedLayerError`): add one and pass parity first.
 - E4: recall-weighted loss + tuned threshold.
 - Model selection and registry alias.
 - Test-split evaluation.
