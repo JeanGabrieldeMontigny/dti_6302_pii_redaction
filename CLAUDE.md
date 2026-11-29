@@ -82,6 +82,8 @@ exist on every machine.
   bootstrapped from the reference's per-document counts (fixed limits fired on normal days).
   UNK rate barely moves for French (accents are in the vocabulary): it catches new scripts, not
   new Latin-alphabet languages.
+- **Architecture diagram:** Mermaid source in README (Architecture). `reports/figures/architecture.png`
+  is a render of it (mermaid 11 in headless Chromium): re-render after editing the diagram.
 - **Docker:**
   - Airflow (`airflow-docker-*` targets) logs to a separate MLflow store, UI on port 5001.
   - GPU training (`train-gpu`, NVIDIA only, Windows/Linux) is ~1.5× faster than CPU for E2.

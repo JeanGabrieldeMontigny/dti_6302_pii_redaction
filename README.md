@@ -282,8 +282,67 @@ available as `scripts\run.cmd <target>` (e.g. `scripts\run.cmd train -Config <pa
 
 ## Architecture
 
-TODO: architecture diagram (data source → validation/transformation → training → experiment and
-artifact tracking → browser deployment → monitoring).
+```mermaid
+flowchart LR
+  HF[("Hugging Face<br/>Nemotron-PII<br/>pinned revision")]
+
+  subgraph PIPE["Training pipeline · Airflow DAG or CLI"]
+    direction TB
+    ING[ingest] --> VR{{validate_raw<br/>schema · domain · stats}}
+    VR --> PRE[preprocess<br/>uid-grouped split]
+    PRE --> VP{{validate_processed<br/>zero leakage}}
+    VP --> TRAIN[train Keras tagger<br/>+ regex baseline<br/>+ decode sweep]
+    TRAIN --> EVAL[evaluate<br/>unseen-value slice<br/>test split once]
+  end
+
+  subgraph STORE["Versioned storage & tracking"]
+    direction TB
+    DATA[("data/raw, data/processed<br/>SHA-256 manifests<br/>data_version")]
+    MODEL[("artifacts/models/&lt;version&gt;<br/>model.keras<br/>preprocessing.json<br/>model_card.json")]
+    MLF[("MLflow runs<br/>+ reports/ evidence<br/>git commit · data_version")]
+  end
+
+  subgraph DEPLOY["Deployment"]
+    direction TB
+    EXP[export-web<br/>TF.js model<br/>parity checks<br/>reference profile]
+    SRV[serve<br/>app · model bundle<br/>telemetry collector]
+    EXP --> SRV
+  end
+
+  subgraph BROWSER["User's browser"]
+    APP[Web app<br/>TF.js redactor]
+  end
+  LLM[(LLM provider)]
+
+  subgraph MON["Monitoring"]
+    direction TB
+    TEL[("telemetry.jsonl<br/>statistics, no text")]
+    MREP[monitor<br/>proxies vs reference<br/>calibrated alerts → actions]
+    TEL --> MREP
+  end
+
+  HF --> ING
+  ING -.-> DATA
+  PRE -.-> DATA
+  TRAIN -.-> MODEL
+  TRAIN & EVAL -.-> MLF
+  MODEL --> EXP
+  SRV -->|model.json, weights,<br/>preprocessing.json| APP
+  APP -->|redacted prompt only| LLM
+  APP -->|stats only| TEL
+  MREP -->|retrain / roll back| TRAIN
+```
+
+A rendered copy for the report and slides: `reports/figures/architecture.png`.
+
+- **One preprocessing definition, three runtimes.** `preprocessing.json` (vocabulary, labels,
+  windowing, decoding settings) is saved with every model and read by training, the Python
+  redactor and the browser. CI checks that the browser reproduces Keras' probabilities and the
+  Python redactor's spans exactly.
+- **Storage:** data and models are files with SHA-256 manifests (no feature store: the only
+  feature is the text). MLflow holds runs. `reports/` holds the evidence committed to Git.
+- **The provider never sees PII:** the model runs on the user's device, and the server only
+  receives the anonymous statistics it validates.
 
 ## Pipeline & orchestration
 
