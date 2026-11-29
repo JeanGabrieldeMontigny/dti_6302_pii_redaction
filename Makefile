@@ -91,8 +91,8 @@ experiments:  ## Train every experiment config in configs/experiments/ (one MLfl
 evaluate:  ## Evaluate MODEL (regex_baseline | version | experiment) on SPLIT (validation|test), DECODE=best optional
 	$(RUN) evaluate $(if $(MODEL),--model $(MODEL)) $(if $(SPLIT),--split $(SPLIT)) $(if $(DECODE),--decode $(DECODE))
 
-serve:  ## Run the in-browser redaction demo (TODO: checkpoint 4)
-	@echo "TODO: implement serving demo" && exit 1
+serve:  ## Web app on http://localhost:8000 with the exported MODEL (make export-web first)
+	uv run python -m src.serving.server $(if $(MODEL),--model $(MODEL)) $(if $(PORT),--port $(PORT))
 
 monitor:  ## Generate the monitoring report (TODO: checkpoint 4)
 	@echo "TODO: implement monitoring report" && exit 1

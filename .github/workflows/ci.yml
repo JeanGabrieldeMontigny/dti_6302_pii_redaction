@@ -23,6 +23,9 @@ jobs:
           cache-dependency-path: web/package-lock.json
       - name: Install web dependencies
         run: npm ci --prefix web
+      # Headless Chromium for the browser smoke test of the deployed web app.
+      - name: Install Chromium
+        run: cd web && npx playwright install --with-deps chromium
       - name: Lint
         run: make lint
       - name: Test

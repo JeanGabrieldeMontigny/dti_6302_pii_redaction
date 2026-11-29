@@ -110,6 +110,10 @@ $Tasks = [ordered]@{
             $exportArgs = @("run", "python", "-m", "src.serving.export_tfjs", "--check")
             if ($Model) { $exportArgs += @("--model", $Model) }
             Invoke-Native "uv" $exportArgs })
+    "serve"               = @("Web app on http://localhost:8000 with the exported -Model (export-web first)", {
+            $serveArgs = @("run", "python", "-m", "src.serving.server")
+            if ($Model) { $serveArgs += @("--model", $Model) }
+            Invoke-Native "uv" $serveArgs })
     "hooks"               = @("Install the git pre-commit hooks (once per clone)", {
             Invoke-Native "uv" @("run", "pre-commit", "install") })
     "train-gpu"           = @("Train -Config on the NVIDIA GPU (Docker); see docs/HOW_TO_RUN.md", {

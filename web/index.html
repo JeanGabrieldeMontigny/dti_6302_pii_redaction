@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>PII Redaction: in-browser demo</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="/app.css" />
+    <script type="importmap">
+      { "imports": { "@tensorflow/tfjs": "/vendor/tfjs/tf.fesm.min.js" } }
+    </script>
+    <script type="module" src="/src/app.js"></script>
+  </head>
+  <body>
+    <header>
+      <div>
+        <h1>PII Redaction</h1>
+        <p class="tagline">The model runs in this browser. The provider only receives the redacted prompt.</p>
+      </div>
+      <div id="model-status" class="status loading">Loading model…</div>
+    </header>
+
+    <main>
+      <section class="panel" aria-labelledby="prompt-title">
+        <div class="panel-head">
+          <h2 id="prompt-title">Your prompt</h2>
+          <span id="char-count" class="muted">0 characters</span>
+        </div>
+        <div class="samples" role="group" aria-label="Sample prompts">
+          <button type="button" data-sample="support">Support ticket</button>
+          <button type="button" data-sample="credentials">Credentials</button>
+          <button type="button" data-sample="medical">Medical</button>
+          <button type="button" data-sample="french">Français (drift)</button>
+        </div>
+        <textarea id="prompt" rows="9" spellcheck="false"
+          placeholder="Type a prompt with personal information…"></textarea>
+        <div id="highlighted" class="highlighted" aria-live="polite"></div>
+        <div class="controls">
+          <label for="threshold">Threshold <output id="threshold-value">0.50</output></label>
+          <input id="threshold" type="range" min="0.05" max="0.95" step="0.05" value="0.5" />
+          <label class="toggle"><input id="word-snap" type="checkbox" /> Whole words</label>
+          <button id="send" type="button" class="primary" disabled>Send to LLM</button>
+        </div>
+        <p class="hint">Lower threshold: more is redacted (recall). Higher: less is redacted (context).</p>
+      </section>
+
+      <section class="panel" aria-labelledby="sent-title">
+        <div class="panel-head">
+          <h2 id="sent-title">What the provider receives</h2>
+          <span id="latency" class="muted"></span>
+        </div>
+        <div id="preview" class="redacted placeholder-text">The redacted prompt appears here as you type.</div>
+        <div id="error" class="error" role="alert" hidden></div>
+        <h3>Sent messages</h3>
+        <ol id="log" class="log"></ol>
+        <details id="telemetry">
+          <summary>Telemetry sent to the operator (no text)</summary>
+          <pre id="telemetry-json">Nothing sent yet.</pre>
+        </details>
+      </section>
+    </main>
+
+    <footer class="muted">
+      <span id="footer-model"></span>
+    </footer>
+  </body>
+</html>

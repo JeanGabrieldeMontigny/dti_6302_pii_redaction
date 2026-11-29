@@ -168,6 +168,52 @@ export function validateInput(text) {
   return chars;
 }
 
+export const LOW_CONFIDENCE = 0.7; // same as src/monitoring/telemetry.py
+
+// Privacy-safe telemetry for one redaction (schema: src/monitoring/telemetry.py). Statistics
+// only: never the prompt, span text or offsets.
+export function telemetryEvent(out, { backend, threshold, wordSnap }) {
+  const labelCounts = {};
+  let redacted = 0;
+  let scoreSum = 0;
+  let low = 0;
+  for (const s of out.spans) {
+    labelCounts[s.label] = (labelCounts[s.label] ?? 0) + 1;
+    redacted += s.end - s.start;
+    scoreSum += s.score;
+    if (s.score < LOW_CONFIDENCE) low++;
+  }
+  const n = out.stats.n_chars;
+  return {
+    schema_version: 1,
+    event: "redaction",
+    model_version: out.model_version,
+    backend,
+    latency_ms: out.latency_ms,
+    n_chars: n,
+    n_windows: out.stats.n_windows,
+    unk_rate: Math.round(out.stats.unk_rate * 1e4) / 1e4,
+    n_spans: out.spans.length,
+    redacted_char_rate: n ? Math.round((redacted / n) * 1e4) / 1e4 : 0,
+    mean_score: out.spans.length ? Math.round((scoreSum / out.spans.length) * 1e4) / 1e4 : null,
+    low_conf_spans: low,
+    label_counts: labelCounts,
+    threshold,
+    word_snap: wordSnap,
+  };
+}
+
+export function errorEvent(err, { modelVersion, backend, nChars }) {
+  return {
+    schema_version: 1,
+    event: "error",
+    model_version: modelVersion,
+    backend,
+    n_chars: nChars,
+    error_code: err instanceof RedactionError ? err.code : "MODEL_ERROR",
+  };
+}
+
 // Load a TF.js layers model from model.json + weights (+ preprocessing.json), given a loader
 // that returns a file's bytes (fetch in the browser, fs in Node).
 export async function loadBundle(tf, readBytes) {

@@ -4,8 +4,7 @@ Step-by-step guide to what currently works on the `cp3-keras-baseline` branch: t
 regex baseline, Keras model training, MLflow, Airflow (in Docker, on any OS), the pipeline Docker
 image, and tests.
 
-Not built yet: the browser demo app, the monitoring service and model export. `make serve` and
-`make monitor` are still placeholders.
+Not built yet: the monitoring report (`make monitor` is still a placeholder).
 
 ---
 
@@ -107,7 +106,8 @@ YAML/TOML and private keys. If a hook fixed something, the commit stops: review 
 | `compare` | `reports/experiments/comparison.md`: every model side by side (section 7). `SPLIT=test`: final evaluations | instant |
 | `evaluate` | evaluate `MODEL` on `SPLIT`, with the unseen-value slice, as its own MLflow run (section 7) | E2 on validation: ~1 min |
 | `redact` | redact `TEXT` / `-Text` with a trained model (section 8) | ~5 s |
-| `web-setup` / `export-web` | install the web dependencies / export `MODEL` to TF.js and check parity with Keras (section 8) | ~10 s |
+| `web-setup` / `export-web` | install the web dependencies / export `MODEL` to TF.js and check parity with Keras and Python (section 8) | ~1–3 min |
+| `serve` | the web app with the exported `MODEL`, <http://localhost:8000> (section 8) | |
 | `train-gpu` | `train` on an NVIDIA GPU in Docker (section 12) | E2: ~7.6 min/epoch (RTX 5090) vs ~11 on CPU |
 | `hooks` | install the git pre-commit hooks (section 2) | |
 | `pipeline` | every step without Airflow. Trains with `CONFIG` (**default config = slow full model**) | |
@@ -423,9 +423,47 @@ runs the **parity check** (`web/scripts/parity.mjs`): TF.js must reproduce Keras
 probabilities on sample windows (tolerance 1e-4, no change of top tag). Expected:
 `"pass": true` with `max_abs_diff` around 1e-6.
 
+It then runs the **end-to-end parity check** (`web/scripts/e2e_parity.mjs`): the browser
+redactor (`web/src/redactor.js`, the code the web app runs) must return the same spans and
+redacted text as the Python redactor, on Unicode edge cases, the longest validation documents and
+a sample of 40 validation documents. Expected: `"identical"` equal to `"cases"`.
+
 The exporter is our own (`src/serving/export_tfjs.py`): the official `tensorflowjs` converter
 cannot be installed next to TensorFlow 2.21. It supports the layers our models use and rejects
 anything else, so a new architecture must add its mapping and pass parity before deployment.
+
+### The web app: `serve`
+
+```bash
+make serve MODEL=e2            # Windows: scripts\run.cmd serve -Model e2    → http://localhost:8000
+```
+
+Serves the exported model (`artifacts/web_models/`, so run `export-web` first). The model runs
+**in the browser** with TF.js (WebGL when available). The server never receives a prompt.
+
+- Type or pick a sample prompt: PII is highlighted locally, and the right panel shows **what the
+  provider receives** (typed placeholders). The threshold slider and *Whole words* toggle change
+  the redaction live: the recall/precision trade-off from the decoding sweep.
+- **Send to LLM** adds the redacted prompt to *Sent messages* and posts **telemetry** to
+  `/api/telemetry`: statistics only (latency, length, unknown-character rate, number of spans per
+  label, confidence). The collector rejects any event with fields outside a closed schema
+  (`src/monitoring/telemetry.py`), so text cannot be sent by mistake. Events are appended to
+  `artifacts/telemetry/events.jsonl`. *Telemetry sent to the operator* shows the exact payload.
+- **Français (drift)** shows a known failure: French-Canadian text is out of the training
+  distribution (e.g. "Bonjour" tagged as a name, the postal code as a licence plate).
+- `GET /api/health` returns the deployed `model_version`.
+
+Browser smoke test (optional, downloads headless Chromium once):
+
+```bash
+cd web && npx playwright install chromium && cd ..
+make serve MODEL=e2 &           # in another terminal
+node web/scripts/browser_smoke.mjs http://127.0.0.1:8000 screenshot.png
+```
+
+It loads the page, redacts and sends a sample, and checks that the telemetry was accepted and
+contains none of the prompt. `make test` runs the same check on a small model when Chromium is
+installed, and CI always does.
 
 ---
 
@@ -575,6 +613,7 @@ of apparent idling, plus a warning saying it "could take 30 minutes"). The resul
 | `artifacts/models/<model_version>/` | trained models | no (also in MLflow) |
 | `artifacts/web_models/<model_version>/` | TF.js exports (`export-web`) | no (re-export any time) |
 | `web/node_modules/` | JavaScript dependencies (`web-setup`) | no |
+| `artifacts/telemetry/events.jsonl` | telemetry received by `serve` (statistics only) | no |
 | `artifacts/checkpoints/` | backups of unfinished training runs (removed when a run completes) | no |
 | `mlflow.db`, `mlartifacts/` | local MLflow runs | no |
 | Docker volume `airflow-state` | Airflow DB/logs, container MLflow runs, models, reports | no |

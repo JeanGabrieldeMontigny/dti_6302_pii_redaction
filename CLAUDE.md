@@ -72,6 +72,11 @@ exist on every machine.
   TF.js reproduces Keras' probabilities. Passes for both architectures (max diff ~1e-6). The
   pure-JS CPU backend takes ~0.45 s per 512-character window for the dilated CNN, so the
   browser needs the WebGL/WebGPU or WASM backend to meet the latency goal.
+- **Web app:** `make serve MODEL=...` (`src/serving/server.py`, stdlib) serves `web/` (plain ES
+  modules, no build step; TF.js via an import map from `web/node_modules`) and the exported
+  bundle, and collects telemetry. `web/src/redactor.js` is the JS port of the inference path.
+  Keep it in sync with the Python code: `e2e_parity.mjs` fails on any difference. Telemetry
+  must stay text-free: the schema in `src/monitoring/telemetry.py` is closed.
 - **Docker:**
   - Airflow (`airflow-docker-*` targets) logs to a separate MLflow store, UI on port 5001.
   - GPU training (`train-gpu`, NVIDIA only, Windows/Linux) is ~1.5× faster than CPU for E2.
@@ -104,7 +109,9 @@ Not done yet, roughly in plan order:
 - E4: recall-weighted loss + tuned threshold.
 - Model selection and registry alias.
 - Test-split evaluation.
-- Web app, collector and monitoring (`make serve`, `make monitor` are TODO).
+- Monitoring report (`make monitor` is TODO): read `artifacts/telemetry/events.jsonl`, compare
+  with validation baselines, simulate an incident (e.g. French prompts: UNK rate / label mix /
+  confidence shift), alert thresholds and actions.
 - CI additions.
 
 ## Machines

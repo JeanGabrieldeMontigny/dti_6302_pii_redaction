@@ -277,7 +277,7 @@ available as `scripts\run.cmd <target>` (e.g. `scripts\run.cmd train -Config <pa
 | `make hooks` | Install the git pre-commit hooks (ruff, large-file and secret checks) |
 | `make evaluate MODEL=... [SPLIT=test] [DECODE=best]` | Final evaluation of a model or the regex baseline, with the unseen-value slice, as its own MLflow run |
 | `make web-setup` / `make export-web MODEL=...` | Install the web dependencies / export a model to TF.js and check parity with Keras |
-| `make serve` | In-browser redaction demo *(TODO)* |
+| `make serve MODEL=...` | Web app on <http://localhost:8000>: in-browser redaction + telemetry collector |
 | `make monitor` | Monitoring report *(TODO)* |
 
 ## Architecture
@@ -368,13 +368,27 @@ Details and caveats: [`docs/HOW_TO_RUN.md`](docs/HOW_TO_RUN.md#pausing-and-resum
 
 ## Deployment
 
-In progress (checkpoint 4). The browser runs the model with **TensorFlow.js**:
-`make export-web MODEL=e2` writes a TF.js layers model plus the unchanged `preprocessing.json` to
-`artifacts/web_models/<model_version>/`, then checks that TF.js reproduces Keras' per-character
-probabilities (max difference ~1e-6, no change of top tag). The official `tensorflowjs` converter
-cannot be installed next to TensorFlow 2.21, so `src/serving/export_tfjs.py` writes the format
-directly for the layers our models use, and rejects any other layer. CI runs the parity test in
-Node.js. The web app (`make serve`) is TODO.
+The model runs **in the user's browser** with TensorFlow.js; prompts never leave the page.
+
+```bash
+make web-setup                 # once: JavaScript dependencies (Node.js 20+)
+make export-web MODEL=e2       # TF.js bundle + parity checks
+make serve MODEL=e2            # http://localhost:8000
+```
+
+| Component | What it does |
+| --- | --- |
+| `src/serving/export_tfjs.py` | Writes a TF.js layers model plus the unchanged `preprocessing.json` and `model_card.json` to `artifacts/web_models/<model_version>/`. Our own exporter: the `tensorflowjs` converter cannot be installed next to TF 2.21. Unsupported layers are rejected. |
+| `web/src/redactor.js` | The browser path: code points → vocabulary ids → windows → TF.js → stitching → decoding → typed placeholders. A port of the Python code, with the same input contract (`INVALID_TYPE`, `EMPTY_INPUT`, `INPUT_TOO_LONG` over 20,000 characters) and response (`redacted_text`, `spans`, `offset_unit: codepoint`, `model_version`, `latency_ms`). |
+| `web/index.html`, `web/src/app.js` | The demo app: live highlighting, the redacted prompt the provider would receive, threshold and whole-word controls, sample prompts (including a French-Canadian drift example). |
+| `src/serving/server.py` | Standard-library server: the app, TF.js, the model bundle, `GET /api/health`, and `POST /api/telemetry`. Serves only known files. |
+| `src/monitoring/telemetry.py` | Closed telemetry schema (statistics only; unknown fields such as text are rejected), stored as JSON Lines. |
+
+**Training-serving consistency** is tested, not assumed: `export-web` and CI check that (1) TF.js
+reproduces Keras' per-character probabilities (max difference ~1e-6) and (2) the browser redactor
+returns exactly the same spans and redacted text as the Python redactor on Unicode edge cases and
+validation documents (44/44 identical for E2a). A headless-Chromium test loads the served app,
+redacts and sends a prompt, and checks the telemetry contains none of it.
 
 ## Monitoring
 

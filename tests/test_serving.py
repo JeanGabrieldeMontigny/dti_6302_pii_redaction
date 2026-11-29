@@ -1,0 +1,190 @@
+"""Web app server and privacy-safe telemetry: contract, rejection of text, static-file safety."""
+
+import json
+import shutil
+import subprocess
+import threading
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+import pytest
+
+from src.monitoring.telemetry import TelemetryError, TelemetryStore, validate_event
+from src.serving.server import ROOT, make_server
+
+EVENT = {
+    "schema_version": 1,
+    "event": "redaction",
+    "model_version": "e2_dilated_cnn-9f3e9df7",
+    "backend": "webgl",
+    "latency_ms": 41.2,
+    "n_chars": 162,
+    "n_windows": 1,
+    "unk_rate": 0.0,
+    "n_spans": 2,
+    "redacted_char_rate": 0.2,
+    "mean_score": 0.97,
+    "low_conf_spans": 0,
+    "label_counts": {"first_name": 1, "email": 1},
+    "threshold": 0.5,
+    "word_snap": False,
+}
+ERROR_EVENT = {
+    "schema_version": 1,
+    "event": "error",
+    "model_version": "e2_dilated_cnn-9f3e9df7",
+    "backend": "cpu",
+    "n_chars": 25000,
+    "error_code": "INPUT_TOO_LONG",
+}
+
+
+def test_valid_events_are_accepted():
+    assert validate_event(dict(EVENT)) == EVENT
+    assert validate_event(dict(ERROR_EVENT)) == ERROR_EVENT
+    assert validate_event(EVENT | {"n_spans": 0, "label_counts": {}, "mean_score": None})
+
+
+@pytest.mark.parametrize(
+    "change, message",
+    [
+        ({"prompt": "Hi, I'm Joseph"}, "unknown fields"),  # text can never be added
+        ({"spans": [{"start": 0, "end": 5}]}, "unknown fields"),
+        ({"label_counts": {"Joseph Zarecki": 1, "email": 1}}, "unknown labels"),
+        ({"model_version": "Joseph Zarecki <j@x.com>"}, "model_version"),
+        ({"backend": "my laptop"}, "backend"),
+        ({"unk_rate": 1.5}, "outside"),
+        ({"latency_ms": float("nan")}, "expected float"),
+        ({"n_spans": True}, "expected int"),
+        ({"n_spans": 3}, "add up"),
+        ({"low_conf_spans": 5}, "exceed"),
+        ({"schema_version": 2}, "outside"),
+        ({"event": "keystroke"}, "event must be"),
+    ],
+)
+def test_invalid_events_are_rejected(change, message):
+    with pytest.raises(TelemetryError, match=message):
+        validate_event(EVENT | change)
+
+
+def test_missing_field_and_bad_error_code_are_rejected():
+    with pytest.raises(TelemetryError, match="missing"):
+        validate_event({k: v for k, v in EVENT.items() if k != "latency_ms"})
+    with pytest.raises(TelemetryError, match="error_code"):
+        validate_event(ERROR_EVENT | {"error_code": "Joseph"})
+
+
+@pytest.fixture
+def server(tmp_path):
+    model_dir = tmp_path / "model"
+    model_dir.mkdir()
+    (model_dir / "model.json").write_text("{}")
+    (model_dir / "preprocessing.json").write_text("{}")
+    (model_dir / "parity_fixture.json").write_text('{"e2e": "validation text"}')
+    (model_dir / "model_card.json").write_text(json.dumps({"model_version": "e2-1234abcd"}))
+    tfjs = tmp_path / "tfjs"
+    tfjs.mkdir()
+    (tfjs / "tf.fesm.min.js").write_text("export {};")
+    (tmp_path / "secret.txt").write_text("do not serve")
+    srv = make_server(model_dir, tmp_path / "events.jsonl", "127.0.0.1", 0, tfjs_dir=tfjs)
+    thread = threading.Thread(target=srv.serve_forever, daemon=True)
+    thread.start()
+    yield f"http://127.0.0.1:{srv.server_address[1]}", tmp_path
+    srv.shutdown()
+    srv.server_close()
+
+
+def _get(url):
+    try:
+        with urllib.request.urlopen(url) as r:
+            return r.status, r.headers.get("Content-Type"), r.read()
+    except urllib.error.HTTPError as e:
+        return e.code, e.headers.get("Content-Type"), e.read()
+
+
+def _post(url, body: bytes, ctype="application/json"):
+    req = urllib.request.Request(url, data=body, headers={"Content-Type": ctype}, method="POST")
+    try:
+        with urllib.request.urlopen(req) as r:
+            return r.status, json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        return e.code, json.loads(e.read())
+
+
+def test_server_serves_app_model_and_health(server):
+    url, _ = server
+    status, ctype, body = _get(url + "/")
+    assert status == 200 and ctype == "text/html" and b"PII Redaction" in body
+    assert _get(url + "/src/redactor.js")[1] == "text/javascript"
+    assert _get(url + "/vendor/tfjs/tf.fesm.min.js")[0] == 200
+    assert _get(url + "/model/model.json")[0] == 200
+    status, _, body = _get(url + "/api/health")
+    assert json.loads(body) == {"status": "ok", "model_version": "e2-1234abcd"}
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/model/parity_fixture.json",  # contains validation text: not part of the bundle
+        "/model/../secret.txt",
+        "/src/../../pyproject.toml",
+        "/vendor/tfjs/../../secret.txt",
+        "/.git/config",
+        "/pyproject.toml",
+    ],
+)
+def test_server_only_serves_known_files(server, path):
+    url, _ = server
+    assert _get(url + path)[0] == 404  # urllib sends '..' segments as-is
+
+
+def test_telemetry_is_validated_and_stored_without_text(server):
+    url, tmp = server
+    assert _post(url + "/api/telemetry", json.dumps(EVENT).encode())[0] == 202
+    status, body = _post(url + "/api/telemetry", json.dumps(EVENT | {"prompt": "Joseph"}).encode())
+    assert status == 422 and "unknown fields" in body["error"]
+    assert _post(url + "/api/telemetry", b"not json")[0] == 422
+    assert _post(url + "/api/telemetry", json.dumps(EVENT).encode(), "text/plain")[0] == 415
+    assert _post(url + "/api/telemetry", b"x" * 5000)[0] == 413
+    assert _post(url + "/api/other", b"{}")[0] == 404
+
+    events = TelemetryStore(tmp / "events.jsonl").read()
+    assert len(events) == 1 and "received_at" in events[0]
+    assert "Joseph" not in (tmp / "events.jsonl").read_text()
+
+
+@pytest.mark.skipif(
+    shutil.which("node") is None
+    or not (ROOT / "web" / "node_modules" / "playwright").exists()
+    or not any(Path.home().glob("Library/Caches/ms-playwright/chromium*"))
+    and not any(Path.home().glob(".cache/ms-playwright/chromium*")),
+    reason="needs Node.js, `npm ci` and `npx playwright install chromium` in web/",
+)
+def test_web_app_in_a_browser(tmp_path):
+    """Full deployment smoke test: export a model, serve it, redact and send in Chromium."""
+    from src.serving.export_tfjs import export_model
+    from tests.test_export_tfjs import TEXTS, _saved_model
+
+    out = export_model(_saved_model(tmp_path, "cnn_small"), tmp_path / "web", TEXTS)
+    srv = make_server(out, tmp_path / "events.jsonl", "127.0.0.1", 0)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        proc = subprocess.run(
+            [
+                "node",
+                str(ROOT / "web" / "scripts" / "browser_smoke.mjs"),
+                f"http://127.0.0.1:{srv.server_address[1]}",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=300,
+        )
+    finally:
+        srv.shutdown()
+        srv.server_close()
+    result = json.loads(proc.stdout) if proc.stdout.strip().startswith("{") else {}
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert result["telemetry_status"] == 202 and result["leaked"] == []
+    stored = TelemetryStore(tmp_path / "events.jsonl").read()
+    assert len(stored) == 1 and stored[0]["event"] == "redaction"

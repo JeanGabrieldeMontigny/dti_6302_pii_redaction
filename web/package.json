@@ -12,5 +12,8 @@
   },
   "dependencies": {
     "@tensorflow/tfjs": "^4.22.0"
+  },
+  "devDependencies": {
+    "playwright": "^1.65.1"
   }
 }

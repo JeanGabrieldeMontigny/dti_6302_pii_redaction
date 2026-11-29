@@ -49,6 +49,7 @@ def _saved_model(tmp_path: Path, arch: str) -> Path:
     spec = preprocessing_spec(vocab, LABELS, 32, 24, {"threshold": 0.5, "word_snap": False})
     model_dir = tmp_path / f"{arch}-00000000"
     KerasTagger(model, spec, name=arch).save(model_dir)
+    (model_dir / "model_card.json").write_text(json.dumps({"model_version": model_dir.name}))
     return model_dir
 
 
