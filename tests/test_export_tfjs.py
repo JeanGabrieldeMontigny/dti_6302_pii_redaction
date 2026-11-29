@@ -26,19 +26,29 @@ TEXTS = ["Hi, I'm Maria. Email maria@example.com or call 201-555-1001.", "Server
 SMALL = {
     "cnn_small": {"embed_dim": 8, "filters": 8, "n_layers": 2},
     "dilated_cnn": {"embed_dim": 8, "filters": 8, "dilations": [1, 2]},
+    "dilated_birnn": {"embed_dim": 8, "filters": 8, "dilations": [1, 2], "rnn_units": 4},
+    "dilated_bilstm": {
+        "embed_dim": 8,
+        "filters": 8,
+        "dilations": [1, 2],
+        "rnn_units": 4,
+        "rnn_cell": "lstm",
+    },
 }
+ARCHS = list(SMALL)
 
 
 def _saved_model(tmp_path: Path, arch: str) -> Path:
     vocab = CharVocab.fit(TEXTS)
-    model = build_model(arch, vocab.size, 1 + 2 * len(LABELS), **SMALL[arch])
+    build_arch = "dilated_birnn" if arch == "dilated_bilstm" else arch
+    model = build_model(build_arch, vocab.size, 1 + 2 * len(LABELS), **SMALL[arch])
     spec = preprocessing_spec(vocab, LABELS, 32, 24, {"threshold": 0.5, "word_snap": False})
     model_dir = tmp_path / f"{arch}-00000000"
     KerasTagger(model, spec, name=arch).save(model_dir)
     return model_dir
 
 
-@pytest.mark.parametrize("arch", ["cnn_small", "dilated_cnn"])
+@pytest.mark.parametrize("arch", ARCHS)
 def test_export_writes_a_complete_layers_model(tmp_path, arch):
     model_dir = _saved_model(tmp_path, arch)
     out = export_model(model_dir, tmp_path / "web", TEXTS)
@@ -89,7 +99,8 @@ def test_weights_round_trip_in_manifest_order(tmp_path):
     assert offset == flat.size
 
 
-def test_unsupported_layer_is_rejected():
+def test_gru_with_reset_after_is_rejected():
+    """Keras' default GRU (reset_after=True) has no TF.js implementation."""
     import keras
     from keras import layers
 
@@ -97,7 +108,19 @@ def test_unsupported_layer_is_rejected():
     x = layers.Embedding(10, 4, name="embed")(inputs)
     x = layers.Bidirectional(layers.GRU(4, return_sequences=True), name="bigru")(x)
     model = keras.Model(inputs, layers.Dense(3, activation="softmax", name="tags")(x))
-    with pytest.raises(UnsupportedLayerError, match="bigru"):
+    with pytest.raises(UnsupportedLayerError, match="reset_after"):
+        keras_to_tfjs(model)
+
+
+def test_unsupported_layer_is_rejected():
+    import keras
+    from keras import layers
+
+    inputs = keras.Input(shape=(None,), dtype="int32", name="char_ids")
+    x = layers.Embedding(10, 4, name="embed")(inputs)
+    x = layers.Attention(name="attn")([x, x])
+    model = keras.Model(inputs, layers.Dense(3, activation="softmax", name="tags")(x))
+    with pytest.raises(UnsupportedLayerError, match="attn"):
         keras_to_tfjs(model)
 
 
@@ -105,7 +128,7 @@ def test_unsupported_layer_is_rejected():
     shutil.which("node") is None or not (ROOT / "web" / "node_modules" / "@tensorflow").exists(),
     reason="needs Node.js and `npm ci` in web/",
 )
-@pytest.mark.parametrize("arch", ["cnn_small", "dilated_cnn"])
+@pytest.mark.parametrize("arch", ARCHS)
 def test_tfjs_reproduces_keras_probabilities(tmp_path, arch):
     """Training-serving parity: the browser runtime gives the same per-character probabilities."""
     out = export_model(_saved_model(tmp_path, arch), tmp_path / "web", TEXTS)

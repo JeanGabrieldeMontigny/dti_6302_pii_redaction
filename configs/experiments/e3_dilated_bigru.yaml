@@ -1,0 +1,12 @@
+# E3 - E2 + a bidirectional GRU before the output layer. The dilated convolutions see a fixed
+# receptive field; the BiGRU carries context across the whole 512-character window, aimed at
+# E2's weak labels whose cue can be far from the value (occupation, age).
+# TF.js only implements GRU(reset_after=False), so that is what the architecture builds (it also
+# rules out the cuDNN kernel on NVIDIA GPUs, so GPU training gains less than for E2).
+extends: ../default.yaml
+
+model:
+  name: e3_dilated_bigru
+  arch: dilated_birnn
+  rnn_cell: gru
+  rnn_units: 64

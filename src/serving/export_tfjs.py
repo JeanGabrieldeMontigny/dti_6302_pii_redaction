@@ -50,6 +50,27 @@ _LAYER_KEYS = {
     "LayerNormalization": ("axis", "epsilon", "center", "scale"),
     "Add": (),
     "Dense": ("units", "activation", "use_bias"),
+    # Recurrent layers, only inside Bidirectional or as-is. Activations are always written out:
+    # TF.js' default recurrent activation (hard sigmoid) differs from Keras' (sigmoid).
+    "GRU": (
+        "units",
+        "activation",
+        "recurrent_activation",
+        "use_bias",
+        "return_sequences",
+        "go_backwards",
+        "reset_after",
+    ),
+    "LSTM": (
+        "units",
+        "activation",
+        "recurrent_activation",
+        "use_bias",
+        "return_sequences",
+        "go_backwards",
+        "unit_forget_bias",
+    ),
+    "Bidirectional": ("merge_mode",),
 }
 SUPPORTED_LAYERS = ("InputLayer", *_LAYER_KEYS)
 
@@ -89,6 +110,10 @@ def _layer_config(layer: dict) -> dict:
             f"layer {layer['name']!r} ({cls}) has no TF.js export mapping; supported: "
             f"{', '.join(SUPPORTED_LAYERS)}"
         )
+    if cls == "GRU" and src.get("reset_after", True):
+        raise UnsupportedLayerError(
+            f"layer {layer['name']!r}: TF.js only supports GRU(reset_after=False)"
+        )
     out = {"name": src["name"], "trainable": src.get("trainable", True), "dtype": "float32"}
     for key in _LAYER_KEYS[cls]:
         if key in src:
@@ -97,7 +122,32 @@ def _layer_config(layer: dict) -> dict:
     if cls == "Dropout":
         out["noise_shape"] = None
         out["seed"] = None
+    if cls == "Bidirectional":
+        inner = src["layer"]
+        if src.get("backward_layer") and src["backward_layer"]["class_name"] != inner["class_name"]:
+            raise UnsupportedLayerError(f"layer {layer['name']!r}: custom backward layer")
+        # TF.js derives the backward layer from the forward one (go_backwards flipped) and names
+        # them forward_<name> / backward_<name> itself, so the inner layer keeps its base name.
+        base = inner["config"]["name"].removeprefix("forward_")
+        out["layer"] = {
+            "class_name": inner["class_name"],
+            "config": _layer_config(
+                {**inner, "name": base, "config": {**inner["config"], "name": base}}
+            ),
+        }
     return out
+
+
+def _weight_names(layer) -> list[str]:
+    """TF.js names of ``layer.weights``, in order: ``<layer>/<weight>``, or, inside Bidirectional,
+    ``<layer>/forward_<x>/<weight>`` and ``<layer>/backward_<x>/<weight>`` (TF.js' scheme; Keras 3
+    paths differ, e.g. an extra ``gru_cell`` level, and depend on how the model was loaded)."""
+    if layer.__class__.__name__ != "Bidirectional":
+        return [f"{layer.name}/{w.name}" for w in layer.weights]
+    base = layer.forward_layer.name.removeprefix("forward_")
+    direction = {id(w): "forward" for w in layer.forward_layer.weights}
+    direction |= {id(w): "backward" for w in layer.backward_layer.weights}
+    return [f"{layer.name}/{direction[id(w)]}_{base}/{w.name}" for w in layer.weights]
 
 
 def keras_to_tfjs(model) -> tuple[dict, bytes]:
@@ -121,11 +171,9 @@ def keras_to_tfjs(model) -> tuple[dict, bytes]:
 
     specs, chunks = [], []
     for layer in model.layers:
-        for w in layer.weights:
+        for name, w in zip(_weight_names(layer), layer.weights, strict=True):
             value = np.asarray(w.numpy(), dtype="<f4")
-            specs.append(
-                {"name": f"{layer.name}/{w.name}", "shape": list(value.shape), "dtype": "float32"}
-            )
+            specs.append({"name": name, "shape": list(value.shape), "dtype": "float32"})
             chunks.append(value.tobytes(order="C"))
 
     model_json = {

@@ -47,8 +47,8 @@ exist on every machine.
 - **Decoding:** redact a character when 1 − P(O) ≥ threshold. Optional word snap extends partial
   redactions to whole words. The decoding settings live in `preprocessing.json`, not in the
   model.
-- **Models:** `cnn_small` and `dilated_cnn` (`src/models/keras_tagger.py`). Use only layers that
-  convert to TF.js.
+- **Models:** `cnn_small`, `dilated_cnn` and `dilated_birnn` (dilated CNN + Bidirectional
+  GRU/LSTM) in `src/models/keras_tagger.py`. Use only layers that the TF.js exporter maps.
 - **A trained model** is `artifacts/models/<model_version>/` holding `model.keras`,
   `preprocessing.json` (everything inference needs) and `model_card.json`.
   `model_version` = `<experiment>-<first 8 chars of the MLflow run id>`.
@@ -98,8 +98,9 @@ over-redaction):
 
 Not done yet, roughly in plan order:
 
-- E3: E2 + BiGRU. TF.js supports GRU/Bidirectional, but `src/serving/export_tfjs.py` has no
-  mapping for them yet (it raises `UnsupportedLayerError`): add one and pass parity first.
+- E3: E2 + BiGRU (`configs/experiments/e3_dilated_bigru.yaml`, arch `dilated_birnn`). The
+  export was checked first: TF.js only implements `GRU(reset_after=False)`, so the architecture
+  builds that (no cuDNN on NVIDIA). BiGRU and BiLSTM both pass parity. Training is still to do.
 - E4: recall-weighted loss + tuned threshold.
 - Model selection and registry alias.
 - Test-split evaluation.
