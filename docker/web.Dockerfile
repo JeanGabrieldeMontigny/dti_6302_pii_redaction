@@ -1,0 +1,57 @@
+# syntax=docker/dockerfile:1
+# Web app image: the in-browser redaction app, its static files, TF.js, and the telemetry
+# collector (src/serving/server.py). The model runs in the user's browser; this container only
+# serves files and stores privacy-safe statistics.
+#
+#   make web-docker-up MODEL=e2          (Windows: scripts\run.cmd web-docker-up -Model e2)
+#   -> http://localhost:8000
+#
+# The model is NOT baked in: export it first (make export-web MODEL=e2), and the exported
+# bundles in artifacts/web_models/ are mounted read-only at /models (docker-compose.yml, service
+# `web`). Telemetry is written to /telemetry/events.jsonl, mounted from artifacts/telemetry/ so
+# `make monitor` on the host can read it.
+#
+# The server and the telemetry schema use only the Python standard library, so the image has no
+# Python packages to install (tests/test_serving.py checks the copied files import without
+# site-packages).
+
+# --- TF.js, from the locked web dependencies (dev tools such as Playwright are left out) --------
+FROM node:22-bookworm-slim AS tfjs
+WORKDIR /build
+COPY web/package.json web/package-lock.json ./
+RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+
+# --- Runtime --------------------------------------------------------------------------------
+FROM python:3.12-slim-bookworm
+WORKDIR /app
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PII_HOST=0.0.0.0 \
+    PII_PORT=8000 \
+    PII_WEB_MODELS=/models \
+    PII_TELEMETRY=/telemetry/events.jsonl
+
+RUN useradd --create-home --uid 10001 app \
+    && mkdir -p /models /telemetry \
+    && chown app /telemetry
+
+# Server code: exactly the modules the serving path imports.
+COPY src/__init__.py src/
+COPY src/data/__init__.py src/data/schema.py src/data/
+COPY src/monitoring/__init__.py src/monitoring/telemetry.py src/monitoring/
+COPY src/serving/__init__.py src/serving/server.py src/serving/
+# Web app (plain ES modules, no build step) and the one TF.js bundle it imports.
+COPY web/index.html web/app.css web/
+COPY web/src web/src
+COPY --from=tfjs /build/node_modules/@tensorflow/tfjs/dist/tf.fesm.min.js web/node_modules/@tensorflow/tfjs/dist/
+
+# The image has no .git: the commit is recorded as a label (docker inspect).
+ARG GIT_COMMIT=unknown
+LABEL org.opencontainers.image.title="pii-redaction-web" \
+      org.opencontainers.image.revision=$GIT_COMMIT
+
+USER app
+EXPOSE 8000
+HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
+    CMD python -c "import os, urllib.request; urllib.request.urlopen('http://127.0.0.1:%s/api/health' % os.environ['PII_PORT'], timeout=2)"
+CMD ["python", "-m", "src.serving.server"]

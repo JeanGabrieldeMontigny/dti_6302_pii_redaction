@@ -278,6 +278,7 @@ available as `scripts\run.cmd <target>` (e.g. `scripts\run.cmd train -Config <pa
 | `make evaluate MODEL=... [SPLIT=test] [DECODE=best]` | Final evaluation of a model or the regex baseline, with the unseen-value slice, as its own MLflow run |
 | `make web-setup` / `make export-web MODEL=...` | Install the web dependencies / export a model to TF.js and check parity with Keras |
 | `make serve MODEL=...` | Web app on <http://localhost:8000>: in-browser redaction + telemetry collector |
+| `make web-docker-up MODEL=...` / `make web-docker-down` | The same web app in Docker (`docker/web.Dockerfile`; the exported model is mounted) |
 | `make monitor` / `make monitor-simulate MODEL=...` | Monitoring report over live telemetry / over a simulated week with a drift and a latency incident |
 
 ## Architecture
@@ -433,7 +434,14 @@ The model runs **in the user's browser** with TensorFlow.js; prompts never leave
 make web-setup                 # once: JavaScript dependencies (Node.js 20+)
 make export-web MODEL=e2       # TF.js bundle + parity checks
 make serve MODEL=e2            # http://localhost:8000
+make web-docker-up MODEL=e2    # or the same app in Docker (docker/web.Dockerfile)
 ```
+
+The Docker image (`python:3.12-slim`, non-root, health check) contains the app, TF.js and the
+collector, and installs no Python packages because the server is standard-library only. The
+exported bundles are mounted read-only from `artifacts/web_models/`, so one image serves any model
+version, and telemetry is written to the mounted `artifacts/telemetry/`. No secrets or cloud
+resources are involved: the deployment is a static app plus a collector.
 
 | Component | What it does |
 | --- | --- |

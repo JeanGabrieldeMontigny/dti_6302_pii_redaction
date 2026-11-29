@@ -188,3 +188,56 @@ def test_web_app_in_a_browser(tmp_path):
     assert result["telemetry_status"] == 202 and result["leaked"] == []
     stored = TelemetryStore(tmp_path / "events.jsonl").read()
     assert len(stored) == 1 and stored[0]["event"] == "redaction"
+
+
+def test_web_image_files_are_enough_without_packages(tmp_path):
+    """docker/web.Dockerfile copies only a few modules and installs no Python packages: rebuild
+    its file layout from the COPY lines and start the server with ``python -S`` (no
+    site-packages), so a new import that the image lacks fails here, not in Docker."""
+    import sys
+
+    dockerfile = (ROOT / "docker" / "web.Dockerfile").read_text()
+    app = tmp_path / "app"
+    for line in dockerfile.splitlines():
+        parts = line.split()
+        if not parts or parts[0] != "COPY" or any(p.startswith("--") for p in parts):
+            continue
+        *sources, dest = parts[1:]
+        for src in sources:
+            target = app / dest / (Path(src).name if dest.endswith("/") else "")
+            if (ROOT / src).is_dir():
+                shutil.copytree(ROOT / src, app / dest, dirs_exist_ok=True)
+            else:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(ROOT / src, target)
+    tfjs = app / "web" / "node_modules" / "@tensorflow" / "tfjs" / "dist"
+    tfjs.mkdir(parents=True)  # the multi-stage COPY --from=tfjs
+    (tfjs / "tf.fesm.min.js").write_text("export {};")
+    model = tmp_path / "models" / "e2-1234abcd"
+    model.mkdir(parents=True)
+    for name in ("model.json", "preprocessing.json"):
+        (model / name).write_text("{}")
+
+    script = (
+        "import json, sys, threading, urllib.request\n"
+        "from src.serving import server\n"
+        "assert not any(m in sys.modules for m in ('yaml', 'numpy', 'pandas', 'tensorflow'))\n"
+        "srv = server.make_server(server.find_web_model(server.Path(sys.argv[1]), None),\n"
+        "    server.Path(sys.argv[2]), '127.0.0.1', 0)\n"
+        "threading.Thread(target=srv.serve_forever, daemon=True).start()\n"
+        "base = 'http://127.0.0.1:%d' % srv.server_address[1]\n"
+        "for path in ('/', '/app.css', '/src/app.js', '/src/redactor.js',\n"
+        "             '/vendor/tfjs/tf.fesm.min.js', '/model/model.json'):\n"
+        "    assert urllib.request.urlopen(base + path).status == 200, path\n"
+        "print(json.load(urllib.request.urlopen(base + '/api/health'))['model_version'])\n"
+    )
+    proc = subprocess.run(
+        [sys.executable, "-S", "-c", script, str(tmp_path / "models"), str(tmp_path / "t.jsonl")],
+        cwd=app,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        env={"PATH": "/usr/bin:/bin"},
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout.strip() == "e2-1234abcd"

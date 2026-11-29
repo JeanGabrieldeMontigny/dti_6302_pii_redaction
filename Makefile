@@ -112,6 +112,13 @@ docker-build:  ## Build the pipeline image (records the git commit for MLflow li
 docker-train:  ## Train CONFIG inside the pipeline image (MLflow run stays in the container)
 	docker run --rm $(DOCKER_MOUNTS) pii-redaction python -m pipelines.cli train --config $(CONFIG)
 
+web-docker-up:  ## Web app in Docker on http://localhost:8000 with the exported MODEL (export-web first)
+	GIT_COMMIT=$(GIT_COMMIT) MODEL=$(MODEL) docker compose --profile web up -d --build web
+	@echo "Web app: http://localhost:8000   (logs: docker compose logs -f web)"
+
+web-docker-down:  ## Stop the web app container
+	docker compose --profile web stop web
+
 airflow-docker-up:  ## Start Airflow (http://localhost:8080) + its MLflow UI (:5001) in Docker
 	docker compose up -d --build airflow
 	@echo "Airflow: http://localhost:8080   MLflow (Docker runs): http://localhost:5001"

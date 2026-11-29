@@ -3,6 +3,7 @@
 #
 #   Airflow UI          http://localhost:8080   (no login: local use only)
 #   MLflow UI (Docker)  http://localhost:5001   (runs made inside the container)
+#   Web app             http://localhost:8000   (profile `web`: make web-docker-up MODEL=e2)
 services:
   airflow:
     build:
@@ -48,6 +49,27 @@ services:
             - driver: nvidia
               count: all
               capabilities: [gpu]
+
+  # The web app + telemetry collector (docker/web.Dockerfile). Not started by `docker compose up`:
+  #   MODEL=e2 docker compose --profile web up -d --build web
+  # (or `make web-docker-up MODEL=e2` / `scripts\run.cmd web-docker-up -Model e2`).
+  # Export the model first (make export-web MODEL=e2): bundles are mounted, not baked in.
+  web:
+    profiles: [web]
+    build:
+      context: .
+      dockerfile: docker/web.Dockerfile
+      args:
+        GIT_COMMIT: ${GIT_COMMIT:-unknown}
+    image: pii-redaction-web
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./artifacts/web_models:/models:ro   # exported TF.js bundles (make export-web)
+      - ./artifacts/telemetry:/telemetry    # events.jsonl, read by `make monitor` on the host
+    environment:
+      PII_MODEL: ${MODEL:-}                 # model version or prefix; empty = newest export
+    restart: unless-stopped
 
 volumes:
   airflow-state:

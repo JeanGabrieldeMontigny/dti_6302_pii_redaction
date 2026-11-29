@@ -19,6 +19,7 @@ import argparse
 import json
 import logging
 import mimetypes
+import os
 from functools import partial
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -145,24 +146,45 @@ def find_web_model(root: Path, ref: str | None) -> Path:
 
 
 def main(argv: list[str] | None = None) -> None:
-    from src.config import load_config, resolve_path
-
+    """Paths default to the project config; the Docker image passes them explicitly (and env
+    vars ``PII_WEB_MODELS``, ``PII_TELEMETRY``, ``PII_MODEL``), so it needs no third-party
+    Python packages: the server and the telemetry schema use only the standard library."""
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("--model", default=None, help="exported model version or prefix")
-    parser.add_argument("--host", default="127.0.0.1")
-    parser.add_argument("--port", type=int, default=8000)
+    parser.add_argument(
+        "--model", default=os.environ.get("PII_MODEL"), help="exported model version or prefix"
+    )
+    parser.add_argument("--host", default=os.environ.get("PII_HOST", "127.0.0.1"))
+    parser.add_argument("--port", type=int, default=int(os.environ.get("PII_PORT", "8000")))
+    parser.add_argument(
+        "--models-root",
+        default=os.environ.get("PII_WEB_MODELS"),
+        help="folder of exported bundles (default: <artifacts>/web_models)",
+    )
+    parser.add_argument(
+        "--telemetry",
+        default=os.environ.get("PII_TELEMETRY"),
+        help="telemetry JSON Lines file (default: monitoring.telemetry_path)",
+    )
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 
-    cfg = load_config()
-    artifacts = resolve_path(cfg["artifacts"]["dir"])
-    model_dir = find_web_model(artifacts / "web_models", args.model)
-    telemetry = resolve_path(
-        cfg.get("monitoring", {}).get("telemetry_path", "artifacts/telemetry/events.jsonl")
-    )
+    if args.models_root and args.telemetry:
+        models_root, telemetry = Path(args.models_root), Path(args.telemetry)
+    else:
+        from src.config import load_config, resolve_path
+
+        cfg = load_config()
+        models_root = Path(args.models_root or resolve_path(cfg["artifacts"]["dir"]) / "web_models")
+        telemetry = Path(
+            args.telemetry
+            or resolve_path(
+                cfg.get("monitoring", {}).get("telemetry_path", "artifacts/telemetry/events.jsonl")
+            )
+        )
+    model_dir = find_web_model(models_root, args.model)
     server = make_server(model_dir, telemetry, args.host, args.port)
     log.info("Model %s, telemetry -> %s", model_dir.name, telemetry)
-    log.info("Open http://%s:%d", args.host, args.port)
+    log.info("Open http://%s:%d", "localhost" if args.host == "0.0.0.0" else args.host, args.port)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

@@ -9,5 +9,6 @@ mlflow.db
 mlruns
 notebooks
 **/__pycache__
+web/node_modules
 .pytest_cache
 .ruff_cache

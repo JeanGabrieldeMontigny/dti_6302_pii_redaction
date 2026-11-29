@@ -135,6 +135,14 @@ $Tasks = [ordered]@{
             Invoke-Native "docker" @("run", "--rm",
                 "-v", "$Root\data:/app/data", "-v", "$Root\reports:/app/reports", "-v", "$Root\artifacts:/app/artifacts",
                 "pii-redaction", "python", "-m", "pipelines.cli", "train", "--config", $Config) })
+    "web-docker-up"       = @("Web app in Docker on http://localhost:8000 with the exported -Model (export-web first)", {
+            $git = Get-GitLineage
+            $env:GIT_COMMIT = $git.Commit
+            $env:MODEL = $Model
+            Invoke-Native "docker" @("compose", "--profile", "web", "up", "-d", "--build", "web")
+            Write-Host "Web app: http://localhost:8000   (logs: docker compose logs -f web)" -ForegroundColor Green })
+    "web-docker-down"     = @("Stop the web app container", {
+            Invoke-Native "docker" @("compose", "--profile", "web", "stop", "web") })
     "airflow-docker-up"   = @("Start Airflow (http://localhost:8080) + its MLflow UI (:5001) in Docker", {
             Invoke-Native "docker" @("compose", "up", "-d", "--build", "airflow")
             Write-Host "Airflow: http://localhost:8080   MLflow (Docker runs): http://localhost:5001" -ForegroundColor Green

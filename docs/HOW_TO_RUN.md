@@ -118,6 +118,7 @@ YAML/TOML and private keys. If a hook fixed something, the commit stops: review 
 | `airflow-docker-run` | trigger one DAG run with `CONFIG` and follow it until it finishes | E1: ~2–3 min |
 | `airflow-docker-logs` / `airflow-docker-down` | follow logs / stop Airflow | |
 | `docker-build` / `docker-train` | pipeline image: build it, train `CONFIG` inside it (section 11) | ~4–6 min (first build) / ~1–2 min (E1) |
+| `web-docker-up` / `web-docker-down` | the web app in Docker with the exported `MODEL`, <http://localhost:8000> (section 11) | ~1 min (first build) |
 | `airflow` / `airflow-run` | native Airflow, **macOS/Linux only** | |
 
 \*Measured on a 16-core desktop CPU. Expect slower on a laptop.
@@ -583,6 +584,42 @@ scripts\run.cmd docker-train -Config configs/experiments/e1_small_cnn_subset.yam
 - The image's default command (`pipelines.cli all`) runs every step with the slow default config.
 
 ---
+
+### Web app image: `web-docker-up`, `web-docker-down`
+
+The deployable web app (`docker/web.Dockerfile`): the app's static files, TF.js and the
+telemetry collector on `python:3.12-slim`. The server uses only the standard library, so the image
+installs no Python packages. It runs as a non-root user and has a health check on
+`/api/health`. The model is **mounted, not baked in**, so one image serves any exported model:
+
+```bash
+make export-web MODEL=e2       # Windows: scripts\run.cmd export-web -Model e2   (needs a trained model)
+make web-docker-up MODEL=e2    # Windows: scripts\run.cmd web-docker-up -Model e2 → http://localhost:8000
+make web-docker-down           # Windows: scripts\run.cmd web-docker-down
+```
+
+| Mount | Container path | Content |
+| --- | --- | --- |
+| `artifacts/web_models/` (read-only) | `/models` | exported bundles; `MODEL` / `-Model` picks one (default: newest) |
+| `artifacts/telemetry/` | `/telemetry` | `events.jsonl`, read by `make monitor` on the host |
+
+Checks after `web-docker-up`:
+
+1. `docker compose ps web` shows `healthy` after ~10 s.
+2. `curl http://localhost:8000/api/health` (PowerShell: `irm http://localhost:8000/api/health`)
+   returns `{"status": "ok", "model_version": "<the model you chose>"}`.
+3. In the browser, the status pill turns green, *Support ticket* is redacted, and **Send to LLM**
+   adds a line to `artifacts/telemetry/events.jsonl` on the host.
+4. `docker compose logs web` shows the requests, never a prompt.
+
+No model on this machine? Copy `artifacts/web_models/<version>/` from the machine that exported
+it. Without Node.js, `uv run python -m src.serving.export_tfjs --model e2` exports without the
+parity checks. On a **Linux** host, the container user (uid 10001) must be able to write
+`artifacts/telemetry/` (`chmod a+w artifacts/telemetry`). Docker Desktop on Windows and macOS
+needs nothing.
+
+`make test` checks that the files the Dockerfile copies are enough to start the server with no
+site-packages (`tests/test_serving.py`), so a missing module fails in CI, not in Docker.
 
 ## 12. GPU training: `train-gpu`
 

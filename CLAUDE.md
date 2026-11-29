@@ -84,6 +84,10 @@ exist on every machine.
   new Latin-alphabet languages.
 - **Architecture diagram:** Mermaid source in README (Architecture). `reports/figures/architecture.png`
   is a render of it (mermaid 11 in headless Chromium): re-render after editing the diagram.
+- **Web app in Docker:** `docker/web.Dockerfile` (compose service `web`, profile `web`;
+  `make web-docker-up MODEL=...`). No Python packages: anything the serving path imports must
+  be COPY'd explicitly, and `test_web_image_files_are_enough_without_packages` enforces it.
+  Written on the Mac without Docker; first verified build is on Windows.
 - **Docker:**
   - Airflow (`airflow-docker-*` targets) logs to a separate MLflow store, UI on port 5001.
   - GPU training (`train-gpu`, NVIDIA only, Windows/Linux) is ~1.5× faster than CPU for E2.
