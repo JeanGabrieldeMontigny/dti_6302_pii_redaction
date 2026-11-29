@@ -1,0 +1,106 @@
+# CLAUDE.md
+
+Context for Claude Code sessions on this repository. Commands and outputs are documented in
+[`docs/HOW_TO_RUN.md`](docs/HOW_TO_RUN.md). This file covers what the code doesn't say: goals,
+constraints, conventions, and where the project stands.
+
+## Project
+
+DTI 6302 (MLOps) course project by Andrei Sburlan and Jean-Gabriel de Montigny. A character-level
+Keras model detects PII in LLM prompts **on the user's device (in the browser)** and redacts it
+before the prompt reaches the provider. Dataset: NVIDIA Nemotron-PII (Hugging Face, pinned
+revision).
+
+**Final deliverable:** an 8-minute presentation, then a **12-minute live demo on Zoom**. The demo
+is the most important part, so features should be demoable within that time. Because it's on
+Zoom, an offline / "turn Wi-Fi off" demo is not an option, so don't build the demo around it.
+
+The detailed plan (rubric mapping, demo script, experiment list, work plan) is
+`docs/IMPLEMENTATION_PLAN.md`. It is **gitignored on purpose**: keep it out of commits. It may not
+exist on every machine.
+
+## Conventions
+
+- **Never add `Co-Authored-By` or any Claude attribution** to commits or PR descriptions.
+- Commit and push only when asked. Work on a branch, not `main`. Group commits by topic, each
+  passing lint and tests.
+- `src/data/schema.py`, `src/data/split.py` and `src/data/preprocess.py` are hashed into
+  `data_version`. Any byte change, including formatting, creates a new data version, so they are
+  excluded from `ruff format`. Don't reformat them; change them only deliberately.
+- **Evidence runs come from a clean commit.** Runs with uncommitted changes are tagged
+  `git_dirty=true` and `compare` marks them as not evidence. Trial runs overwrite
+  `reports/experiments/<experiment>_*`: restore them with `git checkout reports/` afterwards.
+- `reports/` is committed evidence. `data/`, `artifacts/` (models, checkpoints), `mlflow.db` and
+  `mlartifacts/` are local and never committed.
+- Before committing, run lint and tests (`make lint test`, or `scripts\run.cmd lint` / `test` on
+  Windows). Pre-commit hooks (`make hooks`) need Git 2.31 or newer.
+- Each experiment config in `configs/experiments/` `extends: ../default.yaml`, and its
+  `model.name` must equal the file name (a test enforces this).
+
+## How the pieces fit
+
+- Input is Unicode code points, so there is no tokenizer and Python and JavaScript offsets
+  agree. The vocabulary is fit on training data only: PAD=0, UNK=1.
+- Labels are per-character BIO tags: 0=O, then B/I per label (55 labels, 111 tags).
+- Documents are cut into windows of 512 characters with stride 384. Each character takes the
+  prediction of the window where it is most central.
+- **Decoding:** redact a character when 1 − P(O) ≥ threshold. Optional word snap extends partial
+  redactions to whole words. The decoding settings live in `preprocessing.json`, not in the
+  model.
+- **Models:** `cnn_small` and `dilated_cnn` (`src/models/keras_tagger.py`). Use only layers that
+  convert to TF.js.
+- **A trained model** is `artifacts/models/<model_version>/` holding `model.keras`,
+  `preprocessing.json` (everything inference needs) and `model_card.json`.
+  `model_version` = `<experiment>-<first 8 chars of the MLflow run id>`.
+- **Pipeline** (`pipelines/steps.py`): ingest → validate_raw → preprocess → validate_processed
+  → evaluate_baseline + train.
+  - Steps run on request: `decode_sweep`, `epoch_history`, `compare`.
+  - The same steps run as an Airflow DAG (`pipelines/dags/`, natively or in Docker).
+- **Tracking:** MLflow (local SQLite store `mlflow.db`) records params, metrics, per-epoch
+  losses, artifacts, git commit and dirty flag, `data_version` and hardware.
+- **Pause/resume:** an interrupted `train` resumes from its last completed epoch, in the same
+  MLflow run.
+- **Progress:** `make status` shows the epoch and ETA of a running training.
+- **Docker:**
+  - Airflow (`airflow-docker-*` targets) logs to a separate MLflow store, UI on port 5001.
+  - GPU training (`train-gpu`, NVIDIA only, Windows/Linux) is ~1.5× faster than CPU for E2.
+    Speeding it up further is not investigated.
+
+## Status (end of November 2026, branch `cp3-keras-baseline`)
+
+Validation results (detection recall is the primary metric; char precision measures
+over-redaction):
+
+| Run | Recall | Char precision | Macro-F1 | Notes |
+| --- | --- | --- | --- | --- |
+| E0 regex | 0.329 | 0.993 | 0.378 | beats E2 only on ipv4 |
+| E1 small CNN, 10% data, 3 epochs | 0.545 | 0.945 | 0.584 | ~30 s on CPU |
+| E2 dilated CNN, full data | 0.949 | 0.985 | 0.981 | 2 h on CPU, 10 epochs, best epoch 8 |
+
+- **E2 weak labels:** occupation (0.41) and age (0.77).
+- **Decoding sweep:** E2's best setting is threshold 0.1 with word snap: recall 0.981 at
+  precision 0.916. That threshold is the edge of the swept grid.
+- **French-Canadian prompts:** E2 redacts the SIN and the postal code, but labels "Bonjour" as a
+  last name and the postal code as a licence plate. This is a good drift example for the demo.
+- Results differ slightly across OS and hardware (floating-point kernels). Compare runs trained on
+  the same machine.
+
+Not done yet, roughly in plan order:
+
+- The browser-export (TF.js) spike: the plan said to do it before E2.
+- E3: E2 + BiGRU (check that it converts to TF.js first).
+- E4: recall-weighted loss + tuned threshold.
+- Model selection and registry alias.
+- Test-split evaluation.
+- Web app, collector and monitoring (`make serve`, `make monitor` are TODO).
+- CI additions.
+
+## Machines
+
+The team develops on Windows (Git Bash / PowerShell; `scripts\run.cmd <task>` mirrors every
+`make` target) and macOS (`make`). On a new machine:
+
+- Run `make setup` then `make data`.
+- Copy `artifacts/models/` for the reported models, or retrain.
+
+See "Moving to another computer" in `docs/HOW_TO_RUN.md`.
