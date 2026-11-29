@@ -621,6 +621,16 @@ needs nothing.
 `make test` checks that the files the Dockerfile copies are enough to start the server with no
 site-packages (`tests/test_serving.py`), so a missing module fails in CI, not in Docker.
 
+Checked on macOS (Docker Desktop 29.9): the image is ~210 MB and becomes `healthy`, the browser
+smoke test passes against the container
+(`node web/scripts/browser_smoke.mjs http://localhost:8000`), and telemetry appears in the host's
+`artifacts/telemetry/events.jsonl`.
+
+> **macOS:** start Docker Desktop from `/Applications`, not from the installer disk image. If
+> `docker` is not found in a terminal, either enable *Settings → Advanced → System* (installs
+> the CLI in `/usr/local/bin`) or add
+> `/Applications/Docker.app/Contents/Resources/bin` to `PATH`.
+
 ## 12. GPU training: `train-gpu`
 
 Trains on an NVIDIA GPU, with the same code, configs and outputs as `train`:

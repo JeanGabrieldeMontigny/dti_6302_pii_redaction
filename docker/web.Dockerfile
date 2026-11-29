@@ -13,7 +13,7 @@
 #
 # The server and the telemetry schema use only the Python standard library, so the image has no
 # Python packages to install (tests/test_serving.py checks the copied files import without
-# site-packages).
+# site-packages). Image size: ~210 MB.
 
 # --- TF.js, from the locked web dependencies (dev tools such as Playwright are left out) --------
 FROM node:22-bookworm-slim AS tfjs

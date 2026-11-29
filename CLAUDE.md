@@ -87,7 +87,9 @@ exist on every machine.
 - **Web app in Docker:** `docker/web.Dockerfile` (compose service `web`, profile `web`;
   `make web-docker-up MODEL=...`). No Python packages: anything the serving path imports must
   be COPY'd explicitly, and `test_web_image_files_are_enough_without_packages` enforces it.
-  Written on the Mac without Docker; first verified build is on Windows.
+  Verified on the Mac (Docker Desktop 29.9): 212 MB, healthy, browser smoke test passes against
+  the container, and telemetry lands in the host's `artifacts/telemetry/`. Still to try on
+  Windows.
 - **Docker:**
   - Airflow (`airflow-docker-*` targets) logs to a separate MLflow store, UI on port 5001.
   - GPU training (`train-gpu`, NVIDIA only, Windows/Linux) is ~1.5× faster than CPU for E2.
