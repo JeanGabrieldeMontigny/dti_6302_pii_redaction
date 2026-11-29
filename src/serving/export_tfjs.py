@@ -217,8 +217,31 @@ def parity_fixture(model, spec: dict, texts: list[str], n_windows: int = 4) -> d
     }
 
 
-def export_model(model_dir: Path, out_root: Path, parity_texts: list[str] | None = None) -> Path:
-    """Write the TF.js bundle for ``model_dir`` to ``out_root/<model_version>/``."""
+def e2e_fixture(model, spec: dict, model_version: str, texts: list[str]) -> list[dict]:
+    """What the Python reference redactor returns for ``texts``: the JavaScript redactor
+    (``web/src/redactor.js``) must return the same spans and redacted text."""
+    from src.models.predict import KerasTagger
+    from src.serving.redactor import Redactor
+
+    redactor = Redactor(KerasTagger(model, spec), model_version)
+    cases = []
+    for text in texts:
+        out = redactor.redact(text)
+        cases.append({"text": text, "spans": out["spans"], "redacted_text": out["redacted_text"]})
+    return cases
+
+
+def export_model(
+    model_dir: Path,
+    out_root: Path,
+    parity_texts: list[str] | None = None,
+    e2e_texts: list[str] | None = None,
+) -> Path:
+    """Write the TF.js bundle for ``model_dir`` to ``out_root/<model_version>/``.
+
+    ``parity_texts``: windows for the model-level check (probabilities); ``e2e_texts``: texts for
+    the end-to-end check (spans and redacted text), both stored in ``parity_fixture.json``.
+    """
     import keras
 
     model = keras.models.load_model(model_dir / MODEL_FILE)
@@ -233,7 +256,8 @@ def export_model(model_dir: Path, out_root: Path, parity_texts: list[str] | None
     if parity_texts:
         spec = json.loads((model_dir / PREPROCESSING_FILE).read_text())
         fixture = parity_fixture(model, spec, parity_texts)
-        (out / PARITY_FILE).write_text(json.dumps(fixture))
+        fixture["e2e"] = e2e_fixture(model, spec, model_dir.name, e2e_texts or parity_texts)
+        (out / PARITY_FILE).write_text(json.dumps(fixture, ensure_ascii=False))
     return out
 
 
@@ -241,7 +265,26 @@ PARITY_TEXTS = [
     "Hi, I'm Joseph Zarecki. Text me at 727-360-0442 or email josephzarecki55@yahoo.com",
     "The user name is daxaben_coder. The password is G9t$fR2mXk5. The VPN server is 12.34.56.78.",
     "Bonjour, je m'appelle Marie Tremblay, NAS 046 454 286, code postal H2X 1Y4. 🙂 Merci!",
+    # Unicode edge cases for the JS port: characters outside the BMP (UTF-16 surrogate pairs),
+    # no-break space, BOM, and U+001C (whitespace in Python, not in JS regex).
+    "Patient:\u00a0José Ålvarez 👩🏽\u200d⚕️ DOB 1987-04-12\ufeff, tel. +1 (514) 555-0199"
+    "\x1c MRN 88213-B. 𝔘𝔫𝔦",
 ]
+E2E_DOCS = 40  # validation documents added to the end-to-end check by `export-web`
+
+
+def validation_texts(cfg: dict, n: int = E2E_DOCS, seed: int = 0) -> list[str]:
+    """A seeded sample of validation documents, including the longest (most windows)."""
+    from src.config import resolve_path
+    from src.data.io import read_split
+
+    path = resolve_path(cfg["data"]["processed_dir"]) / "validation.parquet"
+    if not path.exists():
+        return []
+    df = read_split(path)
+    longest = df.loc[df["text"].str.len().nlargest(5).index, "text"].tolist()
+    sample = df["text"].sample(n=max(n - len(longest), 0), random_state=seed).tolist()
+    return longest + sample
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -258,7 +301,12 @@ def main(argv: list[str] | None = None) -> None:
     cfg = load_config()
     root = resolve_path(cfg["artifacts"]["dir"])
     model_dir = find_model_dir(root / "models", args.model)
-    out = export_model(model_dir, Path(args.out) if args.out else root / "web_models", PARITY_TEXTS)
+    out = export_model(
+        model_dir,
+        Path(args.out) if args.out else root / "web_models",
+        PARITY_TEXTS,
+        PARITY_TEXTS + validation_texts(cfg),
+    )
     size = (out / WEIGHTS_FILE).stat().st_size
     print(json.dumps({"model_version": model_dir.name, "out": str(out), "weights_bytes": size}))
     if args.check:
@@ -269,11 +317,15 @@ def check_parity(out: Path) -> int:
     """Run ``web/scripts/parity.mjs`` on an exported bundle; returns its exit code."""
     import subprocess
 
-    script = Path(__file__).resolve().parents[2] / "web" / "scripts" / "parity.mjs"
+    scripts = Path(__file__).resolve().parents[2] / "web" / "scripts"
     if shutil.which("node") is None:
         print("Node.js not found: install Node 20+, then `make web-setup`", flush=True)
         return 2
-    return subprocess.run(["node", str(script), str(out)]).returncode
+    for name in ("parity.mjs", "e2e_parity.mjs"):
+        code = subprocess.run(["node", str(scripts / name), str(out)]).returncode
+        if code:
+            return code
+    return 0
 
 
 if __name__ == "__main__":

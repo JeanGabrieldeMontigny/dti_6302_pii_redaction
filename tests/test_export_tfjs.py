@@ -42,6 +42,10 @@ def _saved_model(tmp_path: Path, arch: str) -> Path:
     vocab = CharVocab.fit(TEXTS)
     build_arch = "dilated_birnn" if arch == "dilated_bilstm" else arch
     model = build_model(build_arch, vocab.size, 1 + 2 * len(LABELS), **SMALL[arch])
+    # Untrained outputs are near-uniform, so near-ties would flip between runtimes; scaled-up
+    # random weights give decisive predictions, like a trained model's.
+    for w in model.weights:
+        w.assign(w.numpy() * 4)
     spec = preprocessing_spec(vocab, LABELS, 32, 24, {"threshold": 0.5, "word_snap": False})
     model_dir = tmp_path / f"{arch}-00000000"
     KerasTagger(model, spec, name=arch).save(model_dir)
@@ -124,20 +128,45 @@ def test_unsupported_layer_is_rejected():
         keras_to_tfjs(model)
 
 
-@pytest.mark.skipif(
+needs_node = pytest.mark.skipif(
     shutil.which("node") is None or not (ROOT / "web" / "node_modules" / "@tensorflow").exists(),
     reason="needs Node.js and `npm ci` in web/",
 )
-@pytest.mark.parametrize("arch", ARCHS)
-def test_tfjs_reproduces_keras_probabilities(tmp_path, arch):
-    """Training-serving parity: the browser runtime gives the same per-character probabilities."""
-    out = export_model(_saved_model(tmp_path, arch), tmp_path / "web", TEXTS)
+
+
+def _node(script: str, out: Path) -> dict:
     proc = subprocess.run(
-        ["node", str(ROOT / "web" / "scripts" / "parity.mjs"), str(out)],
+        ["node", str(ROOT / "web" / "scripts" / script), str(out)],
         capture_output=True,
         text=True,
         timeout=300,
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr
-    result = json.loads(proc.stdout.strip().splitlines()[-1])
+    return json.loads(proc.stdout.strip().splitlines()[-1])
+
+
+@needs_node
+@pytest.mark.parametrize("arch", ARCHS)
+def test_tfjs_reproduces_keras_probabilities(tmp_path, arch):
+    """Training-serving parity: the browser runtime gives the same per-character probabilities."""
+    out = export_model(_saved_model(tmp_path, arch), tmp_path / "web", TEXTS)
+    result = _node("parity.mjs", out)
     assert result["pass"] and result["argmax_mismatches"] == 0
+
+
+@needs_node
+@pytest.mark.parametrize("arch", ["cnn_small", "dilated_birnn"])
+def test_browser_redactor_matches_python(tmp_path, arch):
+    """End-to-end parity: web/src/redactor.js (what the web app runs) returns the same spans and
+    redacted text as src/serving/redactor.py, including multi-window and non-BMP inputs."""
+    texts = [
+        *TEXTS,
+        "Patient:\u00a0José 👩🏽\u200d⚕️ 1987-04-12\ufeff tel 555-0199\x1c 𝔘𝔫𝔦 " * 3,  # > 1 window
+        "short",
+    ]
+    out = export_model(_saved_model(tmp_path, arch), tmp_path / "web", TEXTS, texts)
+    fixture = json.loads((out / PARITY_FILE).read_text())
+    assert len(fixture["e2e"]) == len(texts)
+    assert any(case["spans"] for case in fixture["e2e"])  # the comparison is not vacuous
+    result = _node("e2e_parity.mjs", out)
+    assert result["pass"] and result["identical"] == len(texts)
