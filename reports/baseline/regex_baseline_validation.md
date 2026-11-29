@@ -9,15 +9,15 @@
 | char_recall | 0.4653 |
 | type_macro_f1 | 0.3778 |
 | type_accuracy | 0.8975 |
-| ms_per_doc | 0.1291 |
+| ms_per_doc | 0.2871 |
 
 ## Per label
 
 | Label | Support | Detection recall | Type F1 |
 | --- | ---: | ---: | ---: |
+| date_of_birth | 1263 | 1.000 | 0.000 |
 | mac_address | 536 | 1.000 | 0.999 |
 | ssn | 507 | 1.000 | 0.879 |
-| date_of_birth | 1263 | 1.000 | 0.000 |
 | ipv4 | 932 | 0.996 | 0.998 |
 | email | 4982 | 0.992 | 0.999 |
 | credit_debit_card | 911 | 0.978 | 0.895 |
@@ -47,28 +47,28 @@
 | customer_id | 1673 | 0.001 | 0.000 |
 | company_name | 8451 | 0.000 | 0.000 |
 | last_name | 4413 | 0.000 | 0.000 |
+| age | 466 | 0.000 | - |
+| bank_routing_number | 677 | 0.000 | - |
+| biometric_identifier | 1072 | 0.000 | - |
+| blood_type | 475 | 0.000 | - |
+| city | 1941 | 0.000 | - |
+| country | 2848 | 0.000 | - |
+| county | 597 | 0.000 | - |
+| cvv | 351 | 0.000 | - |
+| education_level | 1032 | 0.000 | - |
+| employee_id | 1047 | 0.000 | - |
+| employment_status | 716 | 0.000 | - |
+| first_name | 5961 | 0.000 | - |
+| gender | 449 | 0.000 | - |
+| http_cookie | 571 | 0.000 | - |
+| language | 634 | 0.000 | - |
+| occupation | 3153 | 0.000 | - |
+| political_view | 396 | 0.000 | - |
 | religious_belief | 498 | 0.000 | - |
 | sexuality | 228 | 0.000 | - |
-| political_view | 396 | 0.000 | - |
+| state | 1881 | 0.000 | - |
 | street_address | 1663 | 0.000 | - |
 | swift_bic | 513 | 0.000 | - |
-| state | 1881 | 0.000 | - |
-| http_cookie | 571 | 0.000 | - |
-| occupation | 3153 | 0.000 | - |
-| language | 634 | 0.000 | - |
-| age | 466 | 0.000 | - |
-| gender | 449 | 0.000 | - |
-| first_name | 5961 | 0.000 | - |
-| employment_status | 716 | 0.000 | - |
-| employee_id | 1047 | 0.000 | - |
-| education_level | 1032 | 0.000 | - |
-| cvv | 351 | 0.000 | - |
-| county | 597 | 0.000 | - |
-| country | 2848 | 0.000 | - |
-| city | 1941 | 0.000 | - |
-| blood_type | 475 | 0.000 | - |
-| biometric_identifier | 1072 | 0.000 | - |
-| bank_routing_number | 677 | 0.000 | - |
 | vehicle_identifier | 1003 | 0.000 | - |
 
 ## Slice: locale
