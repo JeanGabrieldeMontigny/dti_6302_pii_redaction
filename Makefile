@@ -11,7 +11,7 @@ DAG_ID := pii_redaction_pipeline
 
 .PHONY: help setup lint format test data validate baseline pipeline airflow airflow-run mlflow \
 	train experiments evaluate serve monitor clean docker-build docker-train status decode-sweep \
-	compare redact hooks train-gpu \
+	epoch-history compare redact hooks train-gpu \
 	airflow-docker-up airflow-docker-run airflow-docker-logs airflow-docker-down
 
 help:  ## List available targets
@@ -62,6 +62,9 @@ status:  ## Progress of running/interrupted trainings (epoch, ETA)
 
 decode-sweep:  ## Recall/precision curve over decoding settings for the latest model of CONFIG
 	$(RUN) decode_sweep
+
+epoch-history:  ## Loss per epoch (CSV + loss curve) of CONFIG's reported run, from MLflow
+	$(RUN) epoch_history
 
 compare:  ## Write reports/experiments/comparison.md (all evaluated models side by side)
 	$(RUN) compare

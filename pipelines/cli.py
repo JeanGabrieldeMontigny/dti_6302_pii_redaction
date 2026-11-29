@@ -22,7 +22,9 @@ def main(argv: list[str] | None = None) -> None:
         "steps",
         nargs="+",
         choices=[*STEPS, *EXTRA_STEPS, "all"],
-        help="'all' runs the pipeline steps in order; decode_sweep and compare run on request",
+        help="'all' runs the pipeline steps in order; "
+        + ", ".join(EXTRA_STEPS)
+        + " run on request",
     )
     parser.add_argument(
         "--config", default=None, help="YAML config (default: configs/default.yaml)"

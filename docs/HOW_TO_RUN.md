@@ -96,6 +96,7 @@ YAML/TOML and private keys. If a hook fixed something, the commit stops: review 
 | `experiments` | `train` for every file in `configs/experiments/` | sum of the above |
 | `status` | epoch, step, losses and ETA of running (or interrupted) trainings (section 6) | instant |
 | `decode-sweep` | recall/precision curve for the latest model of `CONFIG` (section 6) | ~1–3 min |
+| `epoch-history` | loss per epoch + loss curve of `CONFIG`'s reported run, from MLflow (section 6) | ~5 s |
 | `compare` | `reports/experiments/comparison.md`: every model side by side (section 7) | instant |
 | `redact` | redact `TEXT` / `-Text` with a trained model (section 8) | ~5 s |
 | `train-gpu` | `train` on an NVIDIA GPU in Docker (section 12) | E2: ~7.6 min/epoch (RTX 5090) vs ~11 on CPU |
@@ -170,6 +171,7 @@ sweep** → save a versioned model → log everything to MLflow.
 | `artifacts/models/<model_version>/model_card.json` | MLflow run id, `data_version`, git commit, metrics, size |
 | `reports/experiments/<experiment>_validation.{md,json}` + `_per_label.csv` | evaluation report (committed as evidence) |
 | `reports/experiments/<experiment>_decode_sweep.{png,csv}` | recall vs precision for each decoding setting (see below) |
+| `reports/experiments/<experiment>_loss_curve.png` + `_epoch_history.csv` | training and validation loss per epoch, best epoch marked (see below) |
 
 `<model_version>` = experiment name + start of the MLflow run id, e.g. `e1_small_cnn_subset-faeb83d7`.
 
@@ -227,6 +229,26 @@ un.cmd decode-sweep -Config configs/experiments/e1_small_cnn_subset.yaml
 > Choosing a threshold on validation and reporting validation results at that threshold is
 > slightly optimistic. The held-out **test** split (used once, for the final model) gives the
 > unbiased number.
+
+### Loss curves: epoch history
+
+After training, the loss of every epoch is written next to the evaluation report:
+
+- `reports/experiments/<experiment>_epoch_history.csv`: `epoch`, `loss` (training) and
+  `val_loss` (validation), one row per epoch.
+- `reports/experiments/<experiment>_loss_curve.png`: both losses per epoch. The ring marks the
+  epoch with the lowest validation loss. Early stopping keeps that epoch's weights, so it is the
+  model that was evaluated and saved (E2: epoch 8 of 10).
+- `best_epoch` is also in the summary JSON and the model card.
+
+The values come from MLflow (`epoch.loss`, `epoch.val_loss`), so a resumed run still has all of
+its epochs. For a run trained before this export existed, run it from the machine whose MLflow
+store holds the run:
+
+```bash
+make epoch-history CONFIG=configs/experiments/e2_dilated_cnn.yaml
+scripts\run.cmd epoch-history -Config configs/experiments/e2_dilated_cnn.yaml
+```
 
 ### Pausing and resuming training
 
@@ -507,6 +529,21 @@ of apparent idling, plus a warning saying it "could take 30 minutes"). The resul
 | `mlflow.db`, `mlartifacts/` | local MLflow runs | no |
 | Docker volume `airflow-state` | Airflow DB/logs, container MLflow runs, models, reports | no |
 | `.airflow/` | native Airflow state (macOS/Linux) | no |
+
+### Moving to another computer
+
+A fresh clone has all the code, configs, locked dependencies and committed evidence. Everything
+in the "no" rows above stays on the old machine. What to do about each:
+
+| Not in the clone | What to do |
+| --- | --- |
+| `data/` | `make data`. The dataset revision is pinned, so you get the same `data_version` (`658e29cded93`); `make validate` confirms it |
+| `artifacts/models/` | Copy the folders of the reported models (`<experiment>-<first 8 chars of run_id>` in each summary JSON) to get `redact` and `decode-sweep` without retraining. Or retrain |
+| `mlflow.db`, `mlartifacts/` | Leave them. The committed reports (including epoch history) are the snapshot. The database stores absolute paths to its artifacts, so it doesn't move cleanly. The new machine starts its own run history |
+| `docs/IMPLEMENTATION_PLAN.md` | Gitignored: copy it by hand if you want it there |
+
+Results differ slightly between platforms (section 13). Retrain the runs you compare on one
+machine: E1 takes seconds, so retrain it there before comparing it to new experiments.
 
 ---
 

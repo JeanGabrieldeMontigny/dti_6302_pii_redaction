@@ -83,6 +83,8 @@ $Tasks = [ordered]@{
             Invoke-Native "uv" @("run", "python", "-m", "pipelines.status") })
     "decode-sweep"        = @("Recall/precision curve for the latest model of -Config", {
             Invoke-Pipeline @("decode_sweep") })
+    "epoch-history"       = @("Loss per epoch (CSV + loss curve) of -Config's reported run", {
+            Invoke-Pipeline @("epoch_history") })
     "compare"             = @("Write reports/experiments/comparison.md (all models side by side)", {
             Invoke-Pipeline @("compare") })
     "redact"              = @("Redact -Text with a trained model (-Model e2, -WordSnap optional)", {

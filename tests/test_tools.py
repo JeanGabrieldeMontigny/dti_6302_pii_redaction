@@ -1,4 +1,4 @@
-"""Decode sweep, comparison report, progress/status, and the reference redactor."""
+"""Decode sweep, comparison report, epoch history, progress/status, and the reference redactor."""
 
 import json
 from datetime import UTC, datetime, timedelta
@@ -9,6 +9,7 @@ import pytest
 
 from pipelines.status import describe
 from src.models.compare import build_comparison
+from src.models.history import best_epoch, epoch_history, plot_loss_curves
 from src.models.sweep import decode_sweep, recommend
 from src.serving.redactor import RedactionError, Redactor
 
@@ -151,3 +152,43 @@ def test_redactor_contract():
         with pytest.raises(RedactionError) as exc:
             r.redact(bad)
         assert exc.value.code == code
+
+
+class FakeMlflowClient:
+    """Metric history as MLflow returns it: unordered, with a re-logged epoch after a resume."""
+
+    def __init__(self, metrics):
+        self.metrics = metrics  # key -> [(step, value, timestamp)]
+
+    def get_run(self, run_id):
+        from types import SimpleNamespace
+
+        data = SimpleNamespace(metrics={k: v[-1][1] for k, v in self.metrics.items()})
+        return SimpleNamespace(data=data)
+
+    def get_metric_history(self, run_id, key):
+        from types import SimpleNamespace
+
+        return [SimpleNamespace(step=s, value=v, timestamp=t) for s, v, t in self.metrics[key]]
+
+
+def test_epoch_history_and_best_epoch(tmp_path):
+    client = FakeMlflowClient(
+        {
+            "epoch.loss": [(1, 0.5, 20), (0, 0.9, 10), (2, 0.3, 30), (1, 0.45, 25)],
+            "epoch.val_loss": [(0, 0.8, 10), (1, 0.4, 25), (2, 0.42, 30)],
+            "validation.detection_recall": [(0, 0.9, 40)],  # not an epoch metric
+        }
+    )
+    h = epoch_history(client, "run")
+    assert list(h.columns) == ["epoch", "loss", "val_loss"]
+    assert h["epoch"].tolist() == [1, 2, 3]
+    assert h["loss"].tolist() == [0.9, 0.45, 0.3]  # the latest value of a re-logged epoch wins
+    assert best_epoch(h) == 2
+    plot_loss_curves(h, tmp_path / "curve.png", "test")
+    assert (tmp_path / "curve.png").stat().st_size > 0
+
+
+def test_epoch_history_empty_and_without_validation():
+    assert epoch_history(FakeMlflowClient({}), "run").empty
+    assert best_epoch(pd.DataFrame({"epoch": [1, 2], "loss": [0.5, 0.4]})) is None

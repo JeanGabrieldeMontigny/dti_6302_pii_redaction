@@ -378,6 +378,7 @@ def train(cfg: dict, split: str = "validation") -> dict:
         # Count epochs from MLflow: Keras' history only covers this process (not resumed epochs).
         epochs_run = len(mlflow.MlflowClient().get_metric_history(run_id, "epoch.loss"))
         mlflow.log_params({**info, "epochs_run": epochs_run})
+        best_epoch = _export_epoch_history(mlflow.MlflowClient(), run_id, mcfg["name"], report_dir)
 
         tagger = KerasTagger(model, spec, name=mcfg["name"])
         result = _evaluate_and_log(cfg, tagger, data[split], split, report_dir)
@@ -402,7 +403,13 @@ def train(cfg: dict, split: str = "validation") -> dict:
             "n_params": model.count_params(),
             "model_size_bytes": size_bytes,
             "vocab_sha256": spec["vocab_sha256"],
-            "train": {**tcfg, **info, "epochs_run": epochs_run, "resumed": bool(resume)},
+            "train": {
+                **tcfg,
+                **info,
+                "epochs_run": epochs_run,
+                "best_epoch": best_epoch,
+                "resumed": bool(resume),
+            },
             "eval_split": split,
             "metrics": {k: result[k] for k in SCALAR_METRICS},
             "decode_sweep_best": sweep_best,
@@ -426,6 +433,7 @@ def train(cfg: dict, split: str = "validation") -> dict:
             "model_size_bytes": size_bytes,
             "train_seconds": train_seconds,
             "epochs_run": epochs_run,
+            "best_epoch": best_epoch,
             "decode_sweep_best": sweep_best,
         },
     )
@@ -557,6 +565,55 @@ def decode_sweep(cfg: dict, split: str = "validation") -> dict:
     return {"model_version": model_dir.name, "split": split, "best": best}
 
 
+def _export_epoch_history(client, run_id: str, name: str, report_dir: Path) -> int | None:
+    """Write ``<name>_epoch_history.csv`` and ``<name>_loss_curve.png`` from the run's per-epoch
+    metrics, attach them to the run, and return the best (kept) epoch."""
+    from src.models.history import best_epoch, epoch_history, plot_loss_curves
+
+    history = epoch_history(client, run_id)
+    if history.empty:
+        log.warning("Run %s has no per-epoch metrics; no epoch history written", run_id)
+        return None
+    report_dir.mkdir(parents=True, exist_ok=True)
+    csv_path = report_dir / f"{name}_epoch_history.csv"
+    png_path = report_dir / f"{name}_loss_curve.png"
+    history.round(6).to_csv(csv_path, index=False)
+    plot_loss_curves(history, png_path, title=f"{name}: loss per epoch")
+    client.log_artifact(run_id, str(csv_path), "eval")
+    client.log_artifact(run_id, str(png_path), "eval")
+    best = best_epoch(history)
+    log.info("Epoch history: %d epochs, best epoch %s -> %s", len(history), best, png_path)
+    return best
+
+
+def epoch_history(cfg: dict, split: str = "validation") -> dict:
+    """Export the per-epoch losses of the experiment's reported run (``<name>_<split>.json``) from
+    MLflow: for runs trained before ``train`` wrote them itself. Needs the MLflow store the run
+    was logged to."""
+    import mlflow
+
+    name = cfg["model"]["name"]
+    report_dir = resolve_path(cfg["train"]["report_dir"])
+    summary_path = report_dir / f"{name}_{split}.json"
+    if not summary_path.exists():
+        raise FileNotFoundError(f"{summary_path} not found: train {name} first")
+    summary = json.loads(summary_path.read_text())
+    run_id = summary["run_id"]
+    client = mlflow.MlflowClient(resolve_tracking_uri(cfg["tracking"]["tracking_uri"]))
+    try:
+        client.get_run(run_id)
+    except mlflow.exceptions.MlflowException as err:
+        raise RuntimeError(
+            f"MLflow run {run_id} is not in {cfg['tracking']['tracking_uri']}: export the epoch "
+            "history on the machine (or Docker store) that trained it"
+        ) from err
+    best = _export_epoch_history(client, run_id, name, report_dir)
+    if best is not None:
+        summary["best_epoch"] = best
+        summary_path.write_text(json.dumps(summary, indent=2))
+    return {"run_id": run_id, "best_epoch": best}
+
+
 def compare(cfg: dict, split: str = "validation") -> dict:
     """Build reports/experiments/comparison.{md,csv} from every run's committed summary files."""
     from src.models.compare import build_comparison
@@ -600,5 +657,6 @@ STEPS = {
 # Steps run on request only (not part of `all`).
 EXTRA_STEPS = {
     "decode_sweep": decode_sweep,
+    "epoch_history": epoch_history,
     "compare": compare,
 }

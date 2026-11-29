@@ -94,8 +94,15 @@ def test_train_step_produces_versioned_model(cfg, tmp_path):
         assert key in summary
     assert "decode_sweep_best" in summary and summary["hardware"] == run.data.tags["hardware"]
 
+    # Epoch history: one row per epoch, best epoch recorded.
+    assert (exp / "smoke_cnn_loss_curve.png").exists()
+    history = (exp / "smoke_cnn_epoch_history.csv").read_text().splitlines()
+    assert history[0].startswith("epoch,") and "val_loss" in history[0] and len(history) == 2
+    assert summary["best_epoch"] == 1
+
     # The standalone steps work on the trained model.
     steps.decode_sweep(cfg)
+    assert steps.epoch_history(cfg)["best_epoch"] == 1
     cfg["evaluation"]["report_dir"] = str(tmp_path / "baseline")
     steps.evaluate_baseline(cfg)
     assert steps.compare(cfg)["models"] == 2

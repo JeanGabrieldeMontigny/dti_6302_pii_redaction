@@ -272,6 +272,7 @@ un.cmd train -Config <path>`).
 | `make status` | Progress (epoch, step, ETA) of running or interrupted trainings |
 | `make compare` | `reports/experiments/comparison.md`: every model side by side, overall and per label |
 | `make decode-sweep CONFIG=...` | Recall/precision curve over decoding settings for the latest model of an experiment |
+| `make epoch-history CONFIG=...` | Loss per epoch (CSV + loss curve) of an experiment's reported run, from MLflow |
 | `make redact TEXT="..."` | Redact text with a trained model (`MODEL=e2`, `WORD_SNAP=1` optional) |
 | `make train-gpu CONFIG=...` | Train on an NVIDIA GPU in Docker (the GPU route on Windows) |
 | `make hooks` | Install the git pre-commit hooks (ruff, large-file and secret checks) |
@@ -356,7 +357,8 @@ decoding settings: everything inference needs) and `model_card.json` (run id, `d
 git commit, metrics, size). `model_version` is `<experiment>-<first 8 chars of the run id>`.
 Reports go to `reports/experiments/`. After training, a **decoding sweep** scores every
 threshold / word-snap setting on validation without retraining (`*_decode_sweep.png`: the
-recall-precision trade-off), and `make compare` collects all models into
+recall-precision trade-off) and the loss of every epoch is exported (`*_loss_curve.png`,
+`*_epoch_history.csv`). `make compare` collects all models into
 `reports/experiments/comparison.md`.
 
 **Pause / resume:** the training state is backed up after every epoch
