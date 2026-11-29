@@ -24,5 +24,6 @@
   "model_size_bytes": 783538,
   "epochs_run": 3,
   "train_seconds": 27.699790600000597,
-  "hardware": "cpu"
+  "hardware": "cpu",
+  "best_epoch": 3
 }
