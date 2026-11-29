@@ -15,6 +15,7 @@
         scripts\run.cmd redact -Text "Hi, I'm Joseph Zarecki, call me at 727-360-0442"
         scripts\run.cmd redact -Model e2 -WordSnap -Text "..."
         scripts\run.cmd train-gpu -Config configs/experiments/e2_dilated_cnn.yaml
+        scripts\run.cmd evaluate -Model e2 -Decode best -Split test
 #>
 [CmdletBinding()]
 param(
@@ -22,6 +23,8 @@ param(
     [string] $Config = "configs/default.yaml",
     [string] $Text,
     [string] $Model,
+    [string] $Split,
+    [string] $Decode,
     [switch] $WordSnap
 )
 
@@ -85,8 +88,16 @@ $Tasks = [ordered]@{
             Invoke-Pipeline @("decode_sweep") })
     "epoch-history"       = @("Loss per epoch (CSV + loss curve) of -Config's reported run", {
             Invoke-Pipeline @("epoch_history") })
-    "compare"             = @("Write reports/experiments/comparison.md (all models side by side)", {
-            Invoke-Pipeline @("compare") })
+    "compare"             = @("Side-by-side comparison of every model (-Split test: final evaluations)", {
+            $cmpArgs = @("compare")
+            if ($Split) { $cmpArgs += @("--split", $Split) }
+            Invoke-Pipeline $cmpArgs })
+    "evaluate"            = @("Evaluate -Model (regex_baseline|version|experiment) on -Split, -Decode best optional", {
+            $evalArgs = @("evaluate")
+            if ($Model) { $evalArgs += @("--model", $Model) }
+            if ($Split) { $evalArgs += @("--split", $Split) }
+            if ($Decode) { $evalArgs += @("--decode", $Decode) }
+            Invoke-Pipeline $evalArgs })
     "redact"              = @("Redact -Text with a trained model (-Model e2, -WordSnap optional)", {
             if (-not $Text) { throw "pass the text to redact: scripts\run.cmd redact -Text `"...`"" }
             $redactArgs = @("run", "python", "-m", "src.serving.redactor")

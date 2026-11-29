@@ -66,8 +66,8 @@ decode-sweep:  ## Recall/precision curve over decoding settings for the latest m
 epoch-history:  ## Loss per epoch (CSV + loss curve) of CONFIG's reported run, from MLflow
 	$(RUN) epoch_history
 
-compare:  ## Write reports/experiments/comparison.md (all evaluated models side by side)
-	$(RUN) compare
+compare:  ## Side-by-side comparison of every model (SPLIT=test: final evaluations)
+	$(RUN) compare $(if $(SPLIT),--split $(SPLIT))
 
 redact:  ## Redact TEXT="..." with a trained model (MODEL=e2 optional, WORD_SNAP=1 optional)
 	uv run python -m src.serving.redactor $(if $(MODEL),--model $(MODEL)) $(if $(WORD_SNAP),--word-snap) "$(TEXT)"
@@ -82,8 +82,8 @@ EXPERIMENTS ?= $(sort $(wildcard configs/experiments/*.yaml))
 experiments:  ## Train every experiment config in configs/experiments/ (one MLflow run each)
 	@for c in $(EXPERIMENTS); do echo "=== $$c ==="; uv run python -m pipelines.cli --config $$c train || exit 1; done
 
-evaluate:  ## Evaluate a trained model (TODO: checkpoint 3)
-	@echo "TODO: implement evaluation" && exit 1
+evaluate:  ## Evaluate MODEL (regex_baseline | version | experiment) on SPLIT (validation|test), DECODE=best optional
+	$(RUN) evaluate $(if $(MODEL),--model $(MODEL)) $(if $(SPLIT),--split $(SPLIT)) $(if $(DECODE),--decode $(DECODE))
 
 serve:  ## Run the in-browser redaction demo (TODO: checkpoint 4)
 	@echo "TODO: implement serving demo" && exit 1

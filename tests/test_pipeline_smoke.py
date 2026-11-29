@@ -107,6 +107,25 @@ def test_train_step_produces_versioned_model(cfg, tmp_path):
     steps.evaluate_baseline(cfg)
     assert steps.compare(cfg)["models"] == 2
 
+    # Final evaluation on test: the trained model and the baseline, each in its own MLflow run
+    # linked to the evaluated model, with the unseen-value slice, then a test-split comparison.
+    final = tmp_path / "final"
+    cfg["evaluation"]["final_report_dir"] = str(final)
+    ev = steps.evaluate(cfg, split="test")
+    steps.evaluate(cfg, split="test", model="regex_baseline")
+    assert (final / "smoke_cnn_test.md").read_text().count("value seen in training") == 1
+    summary = json.loads((final / "smoke_cnn_test.json").read_text())
+    assert summary["model_version"] == result["model_version"]
+    assert summary["eval_split"] == "test"
+    assert {"unseen_recall", "unseen_recall_adjusted", "memorisation_gap"} <= summary.keys()
+    run = mlflow.MlflowClient(cfg["tracking"]["tracking_uri"]).get_run(ev["run_id"])
+    assert run.data.tags["source_run_id"] == result["run_id"]
+    assert "test.recall.value_unseen" in run.data.metrics
+    assert steps.compare(cfg, split="test")["models"] == 2
+    assert " decode |" in (final / "test" / "comparison.md").read_text()
+    with pytest.raises(ValueError, match="decode"):
+        steps.evaluate(cfg, decode="fastest")
+
     # The saved artifact alone is enough to run inference.
     tagger = KerasTagger.load(model_dir)
     text = "Hi, I'm Maria. Email me at user1us@example.com or call 201-555-1001. " * 3

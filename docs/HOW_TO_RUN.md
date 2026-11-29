@@ -4,8 +4,8 @@ Step-by-step guide to what currently works on the `cp3-keras-baseline` branch: t
 regex baseline, Keras model training, MLflow, Airflow (in Docker, on any OS), the pipeline Docker
 image, and tests.
 
-Not built yet: the browser demo app, the monitoring service and model export. `make serve`,
-`make evaluate` and `make monitor` are still placeholders.
+Not built yet: the browser demo app, the monitoring service and model export. `make serve` and
+`make monitor` are still placeholders.
 
 ---
 
@@ -25,6 +25,7 @@ Every task has the same name on both platforms:
 ```text
 setup → hooks → data → baseline → train (E1) → compare → mlflow    the core workflow, ~5 min
 status                                       progress + ETA of a running training
+evaluate                                     final evaluation (unseen-value slice, test split)
 redact -Text "..."                           try a trained model on your own text
 train-gpu                                    the same training on an NVIDIA GPU (Docker)
 airflow-docker-up → airflow-docker-run       the pipeline orchestrated by Airflow
@@ -103,7 +104,8 @@ YAML/TOML and private keys. If a hook fixed something, the commit stops: review 
 | `status` | epoch, step, losses and ETA of running (or interrupted) trainings (section 6) | instant |
 | `decode-sweep` | recall/precision curve for the latest model of `CONFIG` (section 6) | ~1–3 min |
 | `epoch-history` | loss per epoch + loss curve of `CONFIG`'s reported run, from MLflow (section 6) | ~5 s |
-| `compare` | `reports/experiments/comparison.md`: every model side by side (section 7) | instant |
+| `compare` | `reports/experiments/comparison.md`: every model side by side (section 7). `SPLIT=test`: final evaluations | instant |
+| `evaluate` | evaluate `MODEL` on `SPLIT`, with the unseen-value slice, as its own MLflow run (section 7) | E2 on validation: ~1 min |
 | `redact` | redact `TEXT` / `-Text` with a trained model (section 8) | ~5 s |
 | `train-gpu` | `train` on an NVIDIA GPU in Docker (section 12) | E2: ~7.6 min/epoch (RTX 5090) vs ~11 on CPU |
 | `hooks` | install the git pre-commit hooks (section 2) | |
@@ -304,6 +306,31 @@ It works the same whether a model was trained locally, in Airflow or on the GPU.
 - **Per-label table:** detection recall of every model for each of the 55 labels, best in bold.
 
 Use it for the report's experiment table and slide 5. Re-run it after each training.
+
+### Final evaluation: `evaluate`
+
+`evaluate` scores one trained model (or the regex baseline) on a split and logs it as a separate
+MLflow run tagged with the evaluated `model_version` and its training run (`source_run_id`).
+On top of the training-time report, it adds the **unseen-value slice**: recall on gold entities
+whose value never appears as a PII span in the training split. The generator reuses values
+across personas, so a model can partly memorise them. In production almost every value is
+unseen, so unseen recall is the more honest number.
+
+```bash
+make evaluate MODEL=regex_baseline                     # Windows: scripts\run.cmd evaluate -Model regex_baseline
+make evaluate MODEL=e2 DECODE=best                     # -Model e2 -Decode best
+make evaluate MODEL=e2 DECODE=best SPLIT=test          # -Split test: once, for the selected model
+make compare SPLIT=test                                # reports/evaluation/test/comparison.md
+```
+
+- `MODEL`: `regex_baseline`, a model version (`e2_dilated_cnn-1a2b3c4d`) or an experiment name
+  prefix (`e2`: newest match). Default: the experiment in `CONFIG`.
+- `DECODE=best`: use the decoding setting the validation sweep recommended (in the model card)
+  instead of the one saved at training time. The setting is always chosen on validation.
+- Output: `reports/evaluation/<name>_<split>.{md,json}` + `_per_label.csv` (`<name>` ends in
+  `_best_decode` with `DECODE=best`).
+- **Test is used once:** run it only for the selected model and the baseline, after model
+  selection on validation is final.
 
 ### MLflow UI: `mlflow`
 
@@ -523,7 +550,7 @@ of apparent idling, plus a warning saying it "could take 30 minutes"). The resul
 | Path | Content | In Git? |
 | --- | --- | --- |
 | `data/raw/`, `data/processed/` | dataset + clean splits | no (reproduce with `data`) |
-| `reports/validation/`, `reports/baseline/`, `reports/experiments/` | evidence for the report | **yes** |
+| `reports/validation/`, `reports/baseline/`, `reports/experiments/`, `reports/evaluation/` | evidence for the report | **yes** |
 | `artifacts/models/<model_version>/` | trained models | no (also in MLflow) |
 | `artifacts/checkpoints/` | backups of unfinished training runs (removed when a run completes) | no |
 | `mlflow.db`, `mlartifacts/` | local MLflow runs | no |
@@ -562,5 +589,6 @@ machine: E1 takes seconds, so retrain it there before comparing it to new experi
 | `make: command not found` (Windows) | Use `scripts\run.cmd <task>`. |
 | A step crashed half-way | Steps are re-runnable. Fix the cause and re-run the same task. `train` resumes from its last completed epoch (section 6). |
 | Commit fails with `error: unknown option 'deduplicate'` | Git is older than 2.31, which the pre-commit hooks need. Upgrade Git (section 2). |
+| `has no decode-sweep recommendation` (`evaluate DECODE=best`) | No decoding setting met the precision target, or the model predates the sweep. Run `decode-sweep` for it, or drop `DECODE=best`. |
 | `brew: command not found` (macOS) | Install uv with `curl -LsSf https://astral.sh/uv/install.sh \| sh` instead. |
 | Training resumes when you wanted a fresh start | Delete `artifacts/checkpoints/<experiment>-<hash>/` (or set `train.resume: false`). |

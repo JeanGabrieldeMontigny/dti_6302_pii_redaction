@@ -47,9 +47,14 @@ def _fmt_best(best: dict | None) -> str:
 
 
 def build_comparison(
-    baseline_dir: Path, experiments_dir: Path, split: str, min_char_precision: float
+    baseline_dir: Path,
+    experiments_dir: Path,
+    split: str,
+    min_char_precision: float,
+    out_dir: Path | None = None,
 ) -> dict:
-    summaries = _load_summaries([baseline_dir, experiments_dir], split)
+    """Write ``comparison.{md,csv}`` to ``out_dir`` (default: ``experiments_dir``)."""
+    summaries = _load_summaries(list(dict.fromkeys([baseline_dir, experiments_dir])), split)
     if not summaries:
         raise FileNotFoundError("no evaluation summaries found; run baseline / train first")
     # The data version most runs share is the reference; runs on other data are flagged.
@@ -67,6 +72,9 @@ def build_comparison(
                 "char_precision": s["char_precision"],
                 "char_recall": s["char_recall"],
                 "type_macro_f1": s["type_macro_f1"],
+                "unseen_recall_adj": s.get("unseen_recall_adjusted"),
+                "memorisation_gap": s.get("memorisation_gap"),
+                "decode": s.get("decode", "-"),
                 "ms_per_doc": s.get("ms_per_doc"),
                 "n_params": s.get("n_params"),
                 "size_mb": round(size / 1e6, 2) if size else None,
@@ -79,6 +87,11 @@ def build_comparison(
             }
         )
     table = pd.DataFrame(rows)
+    # Columns only some evaluations produce (unseen-value slice, decode setting): keep the
+    # training-time comparison unchanged when no summary has them.
+    for col, empty in (("unseen_recall_adj", None), ("memorisation_gap", None), ("decode", "-")):
+        if (table[col].isna() if empty is None else table[col] == empty).all():
+            table = table.drop(columns=col)
 
     per_label = {}
     for s in summaries:
@@ -93,9 +106,10 @@ def build_comparison(
         labels.insert(0, "support", support)
         labels = labels.sort_values("support", ascending=False)
 
-    experiments_dir.mkdir(parents=True, exist_ok=True)
-    md_path = experiments_dir / "comparison.md"
-    csv_path = experiments_dir / "comparison.csv"
+    out_dir = out_dir or experiments_dir
+    out_dir.mkdir(parents=True, exist_ok=True)
+    md_path = out_dir / "comparison.md"
+    csv_path = out_dir / "comparison.csv"
     table.to_csv(csv_path, index=False)
     md_path.write_text(_render(table, labels, split, data_version, min_char_precision))
     return {"markdown": str(md_path), "csv": str(csv_path), "models": len(table)}

@@ -186,8 +186,6 @@ def _evaluate_and_log(cfg: dict, model, df: pd.DataFrame, split: str, report_dir
 
     Every model (rules or Keras) goes through this function, so all runs are directly comparable.
     """
-    import mlflow
-
     from src.models.evaluate import evaluate_model, per_label_table, render_markdown
 
     ev = cfg["evaluation"]
@@ -199,8 +197,18 @@ def _evaluate_and_log(cfg: dict, model, df: pd.DataFrame, split: str, report_dir
     report_dir.mkdir(parents=True, exist_ok=True)
     (report_dir / f"{model.name}_{split}.md").write_text(report_md)
     (report_dir / f"{model.name}_{split}_per_label.csv").write_text(per_label_csv)
+    _log_eval(cfg, model.params(), result, split, report_md, per_label_csv)
+    return result
 
-    mlflow.log_params({**model.params(), "min_coverage": ev["min_coverage"], "seed": cfg["seed"]})
+
+def _log_eval(
+    cfg: dict, params: dict, result: dict, split: str, report_md: str, per_label_csv: str
+) -> None:
+    """Log one evaluation (params, overall/label/slice metrics, reports) to the active run."""
+    import mlflow
+
+    ev = cfg["evaluation"]
+    mlflow.log_params({**params, "min_coverage": ev["min_coverage"], "seed": cfg["seed"]})
     mlflow.log_params({f"data.{k}": v for k, v in cfg["data"].items() if k != "splits"})
     mlflow.log_metrics({f"{split}.{k}": result[k] for k in SCALAR_METRICS})
     mlflow.log_metrics(
@@ -216,7 +224,6 @@ def _evaluate_and_log(cfg: dict, model, df: pd.DataFrame, split: str, report_dir
     mlflow.log_dict(result, f"eval/{split}_metrics.json")
     mlflow.log_text(report_md, f"eval/{split}_report.md")
     mlflow.log_text(per_label_csv, f"eval/{split}_per_label.csv")
-    return result
 
 
 def _write_summary(
@@ -615,17 +622,165 @@ def epoch_history(cfg: dict, split: str = "validation") -> dict:
 
 
 def compare(cfg: dict, split: str = "validation") -> dict:
-    """Build reports/experiments/comparison.{md,csv} from every run's committed summary files."""
+    """Build a side-by-side comparison from every run's committed summary files.
+
+    - ``split=validation``: training-time evaluations -> ``reports/experiments/comparison.md``.
+    - any other split (``test``): ``evaluate`` step outputs -> ``reports/evaluation/<split>/``.
+    """
     from src.models.compare import build_comparison
 
-    out = build_comparison(
-        baseline_dir=resolve_path(cfg["evaluation"]["report_dir"]),
-        experiments_dir=resolve_path(cfg["train"]["report_dir"]),
-        split=split,
-        min_char_precision=cfg["evaluation"]["decode_sweep"]["min_char_precision"],
-    )
+    min_precision = cfg["evaluation"]["decode_sweep"]["min_char_precision"]
+    if split == "validation":
+        out = build_comparison(
+            baseline_dir=resolve_path(cfg["evaluation"]["report_dir"]),
+            experiments_dir=resolve_path(cfg["train"]["report_dir"]),
+            split=split,
+            min_char_precision=min_precision,
+        )
+    else:
+        eval_dir = _final_report_dir(cfg)
+        out = build_comparison(eval_dir, eval_dir, split, min_precision, out_dir=eval_dir / split)
     log.info("Comparison written to %s", out["markdown"])
     return out
+
+
+def _final_report_dir(cfg: dict) -> Path:
+    return resolve_path(cfg["evaluation"].get("final_report_dir", "reports/evaluation"))
+
+
+def evaluate(
+    cfg: dict, split: str = "validation", model: str | None = None, decode: str = "configured"
+) -> dict:
+    """Evaluate a trained model (or the regex baseline) on ``split`` and log it as its own run.
+
+    - ``model``: ``regex_baseline``, a model version / directory, or an experiment-name prefix
+      (newest match). Default: the configured experiment (``model.name``).
+    - ``decode``: ``configured`` uses the decoding settings saved with the model;
+      ``best`` uses the setting the validation decode sweep recommended (model card).
+      Decoding is chosen on validation only, never on test.
+    - Adds the unseen-value slice (recall on PII values that never occur in training).
+
+    Outputs ``reports/evaluation/<name>_<split>.{md,json}`` and ``_per_label.csv``, plus an MLflow
+    run tagged with the evaluated ``model_version`` and its training run (``source_run_id``).
+    ``split=test`` is meant to be run once, for the selected model (and the baseline).
+    """
+    import mlflow
+
+    from src.models.evaluate import per_label_table
+    from src.models.evaluate import render_markdown as render_report
+    from src.models.metrics import evaluate_spans
+    from src.models.value_slice import render_markdown as render_slice
+    from src.models.value_slice import span_values, unseen_value_recall
+    from src.tracking import start_run
+
+    if decode not in ("configured", "best"):
+        raise ValueError(f"decode must be 'configured' or 'best', not {decode!r}")
+    manifest = check_processed_current(cfg)
+    ev = cfg["evaluation"]
+    data = load_processed(cfg, ["train", split])
+    df = data[split]
+
+    tags = {"data_version": manifest["data_version"], "eval_split": split, "evaluation": "final"}
+    extra: dict = {"decode": decode}
+    if model in ("regex", "regex_baseline"):
+        from src.models.regex_baseline import RegexBaseline
+
+        span_model, name, decode = RegexBaseline(), "regex_baseline", "configured"
+        extra["decode"] = "-"
+        tags["model_family"] = "rules"
+    else:
+        from src.models.predict import KerasTagger, find_model_dir
+
+        model_dir = find_model_dir(
+            resolve_path(cfg["artifacts"]["dir"]) / "models", model or cfg["model"]["name"] + "-"
+        )
+        card = json.loads((model_dir / "model_card.json").read_text())
+        experiment = card["architecture"]["name"]
+        span_model = KerasTagger.load(model_dir, name=experiment)
+        if decode == "best":
+            best = card.get("decode_sweep_best")
+            if not best:
+                raise RuntimeError(
+                    f"{model_dir.name} has no decode-sweep recommendation; run make decode-sweep"
+                )
+            span_model.threshold = float(best["threshold"])
+            span_model.word_snap = bool(best["word_snap"])
+        name = experiment if decode == "configured" else f"{experiment}_best_decode"
+        tags |= {
+            "model_family": "keras",
+            "model_version": card["model_version"],
+            "source_run_id": card["mlflow_run_id"],
+        }
+        extra |= {
+            "model_version": card["model_version"],
+            "n_params": card.get("n_params"),
+            "model_size_bytes": card.get("model_size_bytes"),
+            "decode_threshold": span_model.threshold,
+            "decode_word_snap": span_model.word_snap,
+        }
+    log.info("Evaluating %s on %s (%d docs)", name, split, len(df))
+
+    texts = df["text"].tolist()
+    t0 = time.perf_counter()
+    preds = span_model.predict_batch(texts)
+    elapsed = time.perf_counter() - t0
+    result = evaluate_spans(
+        df["spans"].tolist(),
+        preds,
+        slices={c: df[c].tolist() for c in ev["slice_columns"]},
+        min_coverage=ev["min_coverage"],
+    )
+    result["ms_per_doc"] = 1000 * elapsed / max(len(df), 1)
+    train_values = span_values(data["train"]["text"], data["train"]["spans"])
+    values = unseen_value_recall(
+        texts, df["spans"].tolist(), preds, train_values, ev["min_coverage"]
+    )
+    result["value_slice"] = values
+
+    report_md = render_report(result, name, split) + "\n" + render_slice(values)
+    per_label_csv = per_label_table(result).to_csv(index=False)
+    report_dir = _final_report_dir(cfg)
+    report_dir.mkdir(parents=True, exist_ok=True)
+    (report_dir / f"{name}_{split}.md").write_text(report_md)
+    (report_dir / f"{name}_{split}_per_label.csv").write_text(per_label_csv)
+
+    adjusted = values["adjusted"]
+    extra |= {
+        "unseen_recall": values["unseen"]["detection_recall"],
+        "seen_recall": values["seen"]["detection_recall"],
+        "unseen_share": values["unseen_share"],
+        "unseen_recall_adjusted": adjusted["unseen"],
+        "seen_recall_adjusted": adjusted["seen"],
+        "memorisation_gap": adjusted["gap"],
+    }
+    with start_run(cfg, run_name=f"evaluate {name} ({split})", tags=tags) as run:
+        _log_eval(cfg, span_model.params(), result, split, report_md, per_label_csv)
+        value_metrics = {
+            f"{split}.recall.value_{group}": values[group]["detection_recall"]
+            for group in ("seen", "unseen")
+        } | {
+            f"{split}.recall.value_seen_adjusted": adjusted["seen"],
+            f"{split}.recall.value_unseen_adjusted": adjusted["unseen"],
+            f"{split}.memorisation_gap": adjusted["gap"],
+        }
+        mlflow.log_metrics({k: v for k, v in value_metrics.items() if v is not None})
+        mlflow.log_dict(manifest, "data/manifest.json")
+        run_id = run.info.run_id
+
+    result.pop("value_slice")
+    _write_summary(report_dir, name, split, result, run_id, manifest, extra=extra)
+    return {
+        "run_id": run_id,
+        "model": name,
+        "split": split,
+        **_headline(result),
+        "unseen_recall_adjusted": _round(extra["unseen_recall_adjusted"]),
+        "memorisation_gap": _round(extra["memorisation_gap"]),
+    }
+
+
+def _round(x: float | None, digits: int = 4) -> float | None:
+    return None if x is None else round(x, digits)
 
 
 def _resumable_run(ckpt_dir: Path, enabled: bool) -> dict | None:
@@ -659,4 +814,5 @@ EXTRA_STEPS = {
     "decode_sweep": decode_sweep,
     "epoch_history": epoch_history,
     "compare": compare,
+    "evaluate": evaluate,
 }

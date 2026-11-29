@@ -117,8 +117,9 @@ train and validation.
 - **Residual risk – PII value reuse:** the generator reuses specific values across personas. A
   review found ~14% of validation documents share at least one value (an address, password, user
   name, phone or card number) with a training document of a *different* `uid`. This cannot inflate
-  the regex baseline, but a learned model could memorise values. Checkpoint 3 will add a recall
-  slice over entities whose value never appears in train.
+  the regex baseline, but a learned model could memorise values. `make evaluate` therefore reports
+  recall separately for entities whose value never appears in train (the *unseen-value slice*,
+  `src/models/value_slice.py`).
 
 ### Data validation
 
@@ -268,13 +269,13 @@ available as `scripts\run.cmd <target>` (e.g. `scripts\run.cmd train -Config <pa
 | `make train CONFIG=configs/experiments/<name>.yaml` | Train + evaluate one Keras tagger, save a versioned model |
 | `make experiments` | Train every config in `configs/experiments/` |
 | `make status` | Progress (epoch, step, ETA) of running or interrupted trainings |
-| `make compare` | `reports/experiments/comparison.md`: every model side by side, overall and per label |
+| `make compare [SPLIT=test]` | `reports/experiments/comparison.md`: every model side by side, overall and per label (`SPLIT=test`: `reports/evaluation/test/`) |
 | `make decode-sweep CONFIG=...` | Recall/precision curve over decoding settings for the latest model of an experiment |
 | `make epoch-history CONFIG=...` | Loss per epoch (CSV + loss curve) of an experiment's reported run, from MLflow |
 | `make redact TEXT="..."` | Redact text with a trained model (`MODEL=e2`, `WORD_SNAP=1` optional) |
 | `make train-gpu CONFIG=...` | Train on an NVIDIA GPU in Docker (the GPU route on Windows) |
 | `make hooks` | Install the git pre-commit hooks (ruff, large-file and secret checks) |
-| `make evaluate` | Evaluate a trained model *(TODO)* |
+| `make evaluate MODEL=... [SPLIT=test] [DECODE=best]` | Final evaluation of a model or the regex baseline, with the unseen-value slice, as its own MLflow run |
 | `make serve` | In-browser redaction demo *(TODO)* |
 | `make monitor` | Monitoring report *(TODO)* |
 

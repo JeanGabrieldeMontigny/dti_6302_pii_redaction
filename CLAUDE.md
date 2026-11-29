@@ -54,7 +54,12 @@ exist on every machine.
   `model_version` = `<experiment>-<first 8 chars of the MLflow run id>`.
 - **Pipeline** (`pipelines/steps.py`): ingest → validate_raw → preprocess → validate_processed
   → evaluate_baseline + train.
-  - Steps run on request: `decode_sweep`, `epoch_history`, `compare`.
+  - Steps run on request: `decode_sweep`, `epoch_history`, `compare`, `evaluate`.
+  - `evaluate` (`make evaluate MODEL=... SPLIT=... DECODE=best`) logs a separate MLflow run per
+    evaluation and writes `reports/evaluation/`. It adds the unseen-value slice: recall on
+    values that never occur in train. The raw seen/unseen recalls are confounded by label mix,
+    so cite the label-mix-adjusted `memorisation_gap`, with the regex baseline as the
+    no-memorisation reference.
   - The same steps run as an Airflow DAG (`pipelines/dags/`, natively or in Docker).
 - **Tracking:** MLflow (local SQLite store `mlflow.db`) records params, metrics, per-epoch
   losses, artifacts, git commit and dirty flag, `data_version` and hardware.
