@@ -34,11 +34,11 @@ def decode(
     starts_new = (best_tag > 0) & ((best_tag - 1) % 2 == 0)  # most likely tag is a B tag
 
     runs: list[list[int]] = []
-    for i in np.flatnonzero(p_entity >= threshold):
+    for i in map(int, np.flatnonzero(p_entity >= threshold)):  # plain ints: spans go to JSON
         if runs and runs[-1][1] == i and not starts_new[i]:
             runs[-1][1] = i + 1
         else:
-            runs.append([int(i), int(i) + 1])
+            runs.append([i, i + 1])
 
     spans = []
     for start, end in runs:

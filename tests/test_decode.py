@@ -25,6 +25,17 @@ def test_decode_basic_spans():
     assert all(0 < s["score"] <= 1 for s in spans)
 
 
+def test_spans_are_json_serialisable():
+    """Offsets must be plain ints (not NumPy ints): the redactor returns spans as JSON."""
+    import json
+
+    spans = decode(
+        "Hi Ann", probs_for([O_, O_, O_, B_NAME, I_NAME, I_NAME]), LABELS, word_snap=True
+    )
+    assert all(type(s["start"]) is int and type(s["end"]) is int for s in spans)
+    json.dumps(spans)
+
+
 def test_threshold_controls_redaction():
     text = "Ann"
     probs = probs_for([B_NAME, I_NAME, I_NAME], confidence=0.4)  # P(O) = 0.15 -> p_entity 0.85
