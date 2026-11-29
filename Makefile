@@ -28,8 +28,11 @@ format:  ## Auto-format code
 	uv run ruff format .
 	uv run ruff check --fix .
 
-test:  ## Run unit, integration and DAG tests
+test:  ## Run every test (web tests skip without Node.js/Chromium)
 	uv run pytest
+
+test-fast:  ## Tests without the `web` ones (Node.js/TF.js, browser): what CI runs on pull requests
+	uv run pytest -m "not web"
 
 data:  ## Download raw data, validate it, build leakage-free splits, validate them
 	$(RUN) ingest validate_raw preprocess validate_processed

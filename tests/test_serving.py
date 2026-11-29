@@ -12,6 +12,7 @@ import pytest
 
 from src.monitoring.telemetry import TelemetryError, TelemetryStore, validate_event
 from src.serving.server import ROOT, make_server
+from tests.web_tools import web_test
 
 EVENT = {
     "schema_version": 1,
@@ -154,13 +155,7 @@ def test_telemetry_is_validated_and_stored_without_text(server):
     assert "Joseph" not in (tmp / "events.jsonl").read_text()
 
 
-@pytest.mark.skipif(
-    shutil.which("node") is None
-    or not (ROOT / "web" / "node_modules" / "playwright").exists()
-    or not any(Path.home().glob("Library/Caches/ms-playwright/chromium*"))
-    and not any(Path.home().glob(".cache/ms-playwright/chromium*")),
-    reason="needs Node.js, `npm ci` and `npx playwright install chromium` in web/",
-)
+@web_test(browser=True)
 def test_web_app_in_a_browser(tmp_path):
     """Full deployment smoke test: export a model, serve it, redact and send in Chromium."""
     from src.serving.export_tfjs import export_model

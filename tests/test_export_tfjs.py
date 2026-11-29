@@ -1,7 +1,6 @@
 """TF.js export: format, weights, unsupported layers, and (with Node.js) parity with Keras."""
 
 import json
-import shutil
 import subprocess
 from pathlib import Path
 
@@ -20,6 +19,7 @@ from src.serving.export_tfjs import (
     export_model,
     keras_to_tfjs,
 )
+from tests.web_tools import web_test
 
 ROOT = Path(__file__).resolve().parents[1]
 TEXTS = ["Hi, I'm Maria. Email maria@example.com or call 201-555-1001.", "Server 10.0.0.1 🙂"]
@@ -129,10 +129,7 @@ def test_unsupported_layer_is_rejected():
         keras_to_tfjs(model)
 
 
-needs_node = pytest.mark.skipif(
-    shutil.which("node") is None or not (ROOT / "web" / "node_modules" / "@tensorflow").exists(),
-    reason="needs Node.js and `npm ci` in web/",
-)
+needs_node = web_test()
 
 
 def _node(script: str, out: Path) -> dict:

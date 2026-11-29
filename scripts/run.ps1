@@ -67,6 +67,8 @@ $Tasks = [ordered]@{
             Invoke-Native "uv" @("run", "ruff", "check", "--fix", ".") })
     "test"                = @("Unit, integration and smoke tests", {
             Invoke-Native "uv" @("run", "pytest") })
+    "test-fast"           = @("Tests without the web ones (what CI runs on pull requests)", {
+            Invoke-Native "uv" @("run", "pytest", "-m", "not web") })
     "data"                = @("Download, validate and split the data", {
             Invoke-Pipeline @("ingest", "validate_raw", "preprocess", "validate_processed") })
     "validate"            = @("Re-run data validation", {

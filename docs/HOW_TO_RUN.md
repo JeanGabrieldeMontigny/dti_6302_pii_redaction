@@ -113,7 +113,7 @@ YAML/TOML and private keys. If a hook fixed something, the commit stops: review 
 | `hooks` | install the git pre-commit hooks (section 2) | |
 | `pipeline` | every step without Airflow. Trains with `CONFIG` (**default config = slow full model**) | |
 | `mlflow` | MLflow UI for local runs, <http://localhost:5000> (section 7) | |
-| `test` / `lint` / `format` | tests, lint + format check (same as CI), auto-format (section 9) | ~15 s |
+| `test` / `test-fast` / `lint` / `format` | all tests / tests without the `web` ones (CI on PRs) / lint + format check / auto-format (section 9) | ~40 s / ~25 s |
 | `airflow-docker-up` | start Airflow + its MLflow UI in Docker (section 10) | ~5 min first build, then seconds |
 | `airflow-docker-run` | trigger one DAG run with `CONFIG` and follow it until it finishes | E1: ~2–3 min |
 | `airflow-docker-logs` / `airflow-docker-down` | follow logs / stop Airflow | |
@@ -508,6 +508,11 @@ come from the model; only latency is simulated. Expected: no alert on days 1–4
 `test` runs unit tests and end-to-end smoke tests on tiny synthetic data (no download needed).
 `lint` runs ruff lint and the format check, exactly like CI. Expected: all pass. On Windows the
 Airflow DAG test is **skipped** (Airflow can't load there). CI runs it on Linux.
+
+Tests marked `web` need Node.js + `make web-setup` (TF.js parity) and, for the browser smoke
+test, `cd web && npx playwright install chromium`. They skip when those are missing.
+`test-fast` (`scripts\run.cmd test-fast`) leaves them out. It's what CI runs on pull requests.
+Merges to `main` run everything, plus a build and smoke test of the web Docker image.
 
 ---
 

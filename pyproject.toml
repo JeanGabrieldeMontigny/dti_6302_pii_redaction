@@ -49,6 +49,7 @@ include = ["src*", "pipelines*"]
 testpaths = ["tests"]
 pythonpath = ["."]
 filterwarnings = ["ignore::DeprecationWarning"]
+markers = ["web: needs Node.js + TF.js or a browser; run on merge to main, skipped on PRs"]
 
 [tool.ruff]
 line-length = 100

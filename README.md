@@ -480,8 +480,18 @@ the alerts and actions; see `reports/monitoring/`.
 
 ## Testing
 
-`make test` runs the test suite; CI (`.github/workflows/ci.yml`) runs `make lint` and `make test`
-on every push and pull request.
+`make test` runs every test: unit tests, end-to-end pipeline smoke tests on tiny synthetic data,
+the Airflow DAG, the server and telemetry contract, and the **`web` tests** (TF.js parity with
+Keras and with the Python redactor, and a headless-Chromium smoke test of the served app), which
+skip when Node.js or Chromium is missing. `make test-fast` leaves the `web` tests out.
+
+CI (`.github/workflows/ci.yml`):
+
+| Trigger | Job | Runs |
+| --- | --- | --- |
+| Pull request | Lint + fast tests | `make lint`, `make test-fast` (quick feedback) |
+| Merge to `main` (and manual runs) | Lint + fast tests | same |
+| | Web parity, browser and Docker image | the `web` tests (never skipped: `REQUIRE_WEB_TESTS=1`), then builds the web image, waits for its health check, runs the browser smoke test against the container and checks telemetry reached the host |
 
 ## Versioning
 

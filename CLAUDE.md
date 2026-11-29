@@ -32,6 +32,10 @@ exist on every machine.
   `reports/experiments/<experiment>_*`: restore them with `git checkout reports/` afterwards.
 - `reports/` is committed evidence. `data/`, `artifacts/` (models, checkpoints), `mlflow.db` and
   `mlartifacts/` are local and never committed.
+- CI: pull requests run lint + `make test-fast` (`pytest -m "not web"`). Merges to main also
+  run the `web` tests (Node/TF.js parity, Chromium) with `REQUIRE_WEB_TESTS=1`, and build and
+  smoke-test the web Docker image. New tests needing Node.js or a browser use
+  `tests/web_tools.py:web_test`.
 - Before committing, run lint and tests (`make lint test`, or `scripts\run.cmd lint` / `test` on
   Windows). Pre-commit hooks (`make hooks`) need Git 2.31 or newer.
 - Each experiment config in `configs/experiments/` `extends: ../default.yaml`, and its
