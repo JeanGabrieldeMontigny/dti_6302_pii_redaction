@@ -1,0 +1,30 @@
+{
+  "n_docs": 9915,
+  "n_entities": 81770,
+  "detection_recall": 0.8522807875749052,
+  "char_precision": 0.9727144660287942,
+  "char_recall": 0.9330428449124062,
+  "type_macro_f1": 0.922110627454096,
+  "type_accuracy": 0.9567806459944612,
+  "ms_per_doc": 5.051887392839175,
+  "run_id": "76e963851afd4deab8ce70d74fe92f80",
+  "tracking_uri": "sqlite:////Users/j-g/git/dti_6302_pii_redaction/mlflow.db",
+  "data_version": "658e29cded93",
+  "model_version": "e2a_dilated_cnn_subset-76e96385",
+  "n_params": 458287,
+  "model_size_bytes": 5650717,
+  "train_seconds": 591.862096290999,
+  "epochs_run": 3,
+  "best_epoch": 3,
+  "decode_sweep_best": {
+    "threshold": 0.1,
+    "word_snap": true,
+    "detection_recall": 0.9475969181851535,
+    "char_precision": 0.8728967971632242
+  },
+  "git_commit": "097e7a6",
+  "git_dirty": "false",
+  "model_family": "keras",
+  "eval_split": "validation",
+  "hardware": "cpu"
+}
