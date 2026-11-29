@@ -36,7 +36,8 @@ evaluation:
   # Decoding settings scored after every Keras training run (no retraining needed):
   # recall/precision curve in reports/experiments/<experiment>_decode_sweep.{csv,png}.
   decode_sweep:
-    thresholds: [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8]
+    # 0.02 and 0.05: E2's best setting (0.1) was at the low edge of the original grid.
+    thresholds: [0.02, 0.05, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8]
     word_snap: [false, true]
     # Proposed precision target (docs plan, section 3; not yet agreed by the team). The sweep
     # reports the highest-recall setting that meets it.
