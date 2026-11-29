@@ -246,9 +246,7 @@ dependencies with `uv add <pkg>` (or `uv add --dev <pkg>`) and commit the update
 
 Step-by-step instructions, expected results and what to look for in MLflow/Airflow:
 [`docs/HOW_TO_RUN.md`](docs/HOW_TO_RUN.md). On Windows (no `make`), every target below is also
-available as `scripts
-un.cmd <target>` (e.g. `scripts
-un.cmd train -Config <path>`).
+available as `scripts\run.cmd <target>` (e.g. `scripts\run.cmd train -Config <path>`).
 
 | Command | Purpose |
 | --- | --- |

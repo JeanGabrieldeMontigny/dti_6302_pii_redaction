@@ -38,7 +38,7 @@ test, lint                                   quality checks (same as CI)
 | Tool | Needed for | Install |
 | --- | --- | --- |
 | Git | cloning | <https://git-scm.com> |
-| [uv](https://docs.astral.sh/uv/) | Python + dependencies (it downloads Python 3.12 itself) | macOS/Linux: `curl -LsSf https://astral.sh/uv/install.sh \| sh` · Windows: `winget install astral-sh.uv` |
+| [uv](https://docs.astral.sh/uv/) | Python + dependencies (it downloads Python 3.12 itself) | macOS: `brew install uv` (or the Linux command) · Linux: `curl -LsSf https://astral.sh/uv/install.sh \| sh` · Windows: `winget install astral-sh.uv` |
 | Docker Desktop | Airflow (required on Windows), pipeline image, GPU training | <https://www.docker.com/products/docker-desktop/>. **Start it before any `docker`/`airflow-docker`/`train-gpu` task** |
 | NVIDIA GPU + driver | optional: `train-gpu` (section 12) | a recent NVIDIA driver on the host; nothing else (CUDA comes in the image) |
 | `make` | macOS/Linux shortcuts | preinstalled. Windows uses `scripts\run.cmd` instead |
@@ -46,6 +46,13 @@ test, lint                                   quality checks (same as CI)
 **Disk:** ~2.5 GB for the Python environment, ~0.4 GB for the data, ~16 GB for the pipeline and
 Airflow Docker images (TensorFlow is large), plus ~12 GB for the GPU image if you use it.
 **Hardware:** CPU only is fine. A GPU only makes training faster (section 12).
+
+> **macOS on Apple Silicon** (M1 or newer) runs everything natively, with no Docker needed except
+> for the Docker tasks: `uv.lock` has macOS arm64 builds of every dependency, including
+> TensorFlow. Checked on a Mac mini (Apple M6, 12 cores, 32 GB, macOS 27): `setup`, `lint` and
+> `test` pass, `data` reproduces `data_version` `658e29cded93` with byte-identical validation
+> reports, E1 trains in ~80 s, and E2 takes ~13 min/epoch on the CPU. TensorFlow does not use the
+> Mac's GPU (`train-gpu` is NVIDIA-only).
 
 > **Airflow on Windows:** Airflow cannot run directly on Windows, even when `pip`/`uv` installed
 > it (it needs the Unix-only `fcntl` module). Run it in Docker (section 10), which works the same
@@ -69,8 +76,7 @@ make setup                     # Windows: scripts\run.cmd setup
 Then, once per clone, install the git hooks:
 
 ```bash
-make hooks                     # Windows: scripts
-un.cmd hooks
+make hooks                     # Windows: scripts\run.cmd hooks
 ```
 
 From then on every `git commit` first runs ruff (format + lint, auto-fixing what it can) and
@@ -189,8 +195,7 @@ what it changes.
 Keras prints one line per epoch, which can be 10+ minutes apart. From any other terminal:
 
 ```bash
-make status                    # Windows: scripts
-un.cmd status
+make status                    # Windows: scripts\run.cmd status
 ```
 
 ```text
@@ -222,8 +227,7 @@ For a model trained before the sweep existed, or to re-run it after changing the
 
 ```bash
 make decode-sweep CONFIG=configs/experiments/e1_small_cnn_subset.yaml
-scripts
-un.cmd decode-sweep -Config configs/experiments/e1_small_cnn_subset.yaml
+scripts\run.cmd decode-sweep -Config configs/experiments/e1_small_cnn_subset.yaml
 ```
 
 > Choosing a threshold on validation and reporting validation results at that threshold is
@@ -287,8 +291,7 @@ Limits, and what to say in the report:
 ### The comparison report
 
 ```bash
-make compare                   # Windows: scripts
-un.cmd compare
+make compare                   # Windows: scripts\run.cmd compare
 ```
 
 This writes `reports/experiments/comparison.md` (and `.csv`), built from the committed report files.
@@ -341,8 +344,7 @@ in `mlflow.db` + `mlartifacts/` (git-ignored, local to your machine).
 
 ```bash
 make redact TEXT="Hi, I am Joseph Zarecki. Text me at 727-360-0442 or email josephzarecki55@yahoo.com"
-scripts
-un.cmd redact -Text "Hi, I am Joseph Zarecki. Text me at 727-360-0442 or email josephzarecki55@yahoo.com"
+scripts\run.cmd redact -Text "Hi, I am Joseph Zarecki. Text me at 727-360-0442 or email josephzarecki55@yahoo.com"
 ```
 
 ```text
@@ -361,8 +363,7 @@ prompt shows the locale risk from the proposal. The SIN and the postal code are 
 type:
 
 ```text
-> scripts
-un.cmd redact -Model e2 -WordSnap -Text "Bonjour, je m'appelle Marie Tremblay, NAS 046 454 286, code postal K1N 6N5."
+> scripts\run.cmd redact -Model e2 -WordSnap -Text "Bonjour, je m'appelle Marie Tremblay, NAS 046 454 286, code postal K1N 6N5."
 [LAST_NAME], je m'appelle [FIRST_NAME] [LAST_NAME], [NATIONAL_ID], code postal [LICENSE_PLATE].
 ```
 
@@ -468,8 +469,7 @@ Trains on an NVIDIA GPU, with the same code, configs and outputs as `train`:
 
 ```bash
 make train-gpu CONFIG=configs/experiments/e2_dilated_cnn.yaml
-scripts
-un.cmd train-gpu -Config configs/experiments/e2_dilated_cnn.yaml
+scripts\run.cmd train-gpu -Config configs/experiments/e2_dilated_cnn.yaml
 ```
 
 > **Current status: it works, but it isn't much faster yet.** On an RTX 5090, E2 runs at ~116 ms
@@ -562,4 +562,5 @@ machine: E1 takes seconds, so retrain it there before comparing it to new experi
 | `make: command not found` (Windows) | Use `scripts\run.cmd <task>`. |
 | A step crashed half-way | Steps are re-runnable. Fix the cause and re-run the same task. `train` resumes from its last completed epoch (section 6). |
 | Commit fails with `error: unknown option 'deduplicate'` | Git is older than 2.31, which the pre-commit hooks need. Upgrade Git (section 2). |
+| `brew: command not found` (macOS) | Install uv with `curl -LsSf https://astral.sh/uv/install.sh \| sh` instead. |
 | Training resumes when you wanted a fresh start | Delete `artifacts/checkpoints/<experiment>-<hash>/` (or set `train.resume: false`). |
