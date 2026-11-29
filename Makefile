@@ -94,8 +94,11 @@ evaluate:  ## Evaluate MODEL (regex_baseline | version | experiment) on SPLIT (v
 serve:  ## Web app on http://localhost:8000 with the exported MODEL (make export-web first)
 	uv run python -m src.serving.server $(if $(MODEL),--model $(MODEL)) $(if $(PORT),--port $(PORT))
 
-monitor:  ## Generate the monitoring report (TODO: checkpoint 4)
-	@echo "TODO: implement monitoring report" && exit 1
+monitor:  ## Monitoring report over the web app's telemetry -> reports/monitoring/live.*
+	uv run python -m src.monitoring.report
+
+monitor-simulate:  ## Simulated production week (normal, drift, latency) -> reports/monitoring/simulated_incident.*
+	uv run python -m src.monitoring.simulate $(if $(MODEL),--model $(MODEL))
 
 # --- Docker (all platforms; the only way to run Airflow on Windows) -------------------------------
 GIT_COMMIT := $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)

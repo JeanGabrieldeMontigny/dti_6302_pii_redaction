@@ -278,7 +278,7 @@ available as `scripts\run.cmd <target>` (e.g. `scripts\run.cmd train -Config <pa
 | `make evaluate MODEL=... [SPLIT=test] [DECODE=best]` | Final evaluation of a model or the regex baseline, with the unseen-value slice, as its own MLflow run |
 | `make web-setup` / `make export-web MODEL=...` | Install the web dependencies / export a model to TF.js and check parity with Keras |
 | `make serve MODEL=...` | Web app on <http://localhost:8000>: in-browser redaction + telemetry collector |
-| `make monitor` | Monitoring report *(TODO)* |
+| `make monitor` / `make monitor-simulate MODEL=...` | Monitoring report over live telemetry / over a simulated week with a drift and a latency incident |
 
 ## Architecture
 
@@ -392,7 +392,24 @@ redacts and sends a prompt, and checks the telemetry contains none of it.
 
 ## Monitoring
 
-TODO
+The browser sends **statistics only** for each redaction (closed schema in
+`src/monitoring/telemetry.py`; text is rejected). Labels are never available in production, so
+`make monitor` compares proxy signals per day with the deployed model's reference profile (the
+model on 1,000 validation documents, stored with the export):
+
+| Signal | Kind | Alert | Action |
+| --- | --- | --- | --- |
+| Unknown-character rate | input | > max(0.005, 3 × reference) | investigate upstream input (script, encoding) |
+| Error rate (`EMPTY_INPUT`, `INPUT_TOO_LONG`, `MODEL_ERROR`) | input / service | > 5% | inspect codes; roll back on model errors |
+| Label mix (Jensen-Shannon distance) | prediction | > calibrated limit | check the population; retrain if it changed |
+| Spans per 1k characters | prediction | outside calibrated band | below: possible under-redaction → roll back; above: over-redaction |
+| Low-confidence span share | prediction | > calibrated limit | investigate drift; lower threshold until retrained |
+| Latency p95 | service | > 500 ms | check backend mix (CPU fallback); smaller model or WASM |
+
+Prediction-signal limits are calibrated by bootstrapping same-size samples of the reference (99.5th
+percentile), since daily sampling noise alone moves the label mix. `make monitor-simulate` runs the
+real model on a simulated week (normal days, French-Canadian drift, CPU-fallback latency) to show
+the alerts and actions; see `reports/monitoring/`.
 
 ## Testing
 

@@ -77,6 +77,11 @@ exist on every machine.
   bundle, and collects telemetry. `web/src/redactor.js` is the JS port of the inference path.
   Keep it in sync with the Python code: `e2e_parity.mjs` fails on any difference. Telemetry
   must stay text-free: the schema in `src/monitoring/telemetry.py` is closed.
+- **Monitoring:** `src/monitoring/` (`telemetry.py` schema, `profile.py` signals,
+  `report.py` alerts + actions, `simulate.py` simulated week). Prediction-signal limits are
+  bootstrapped from the reference's per-document counts (fixed limits fired on normal days).
+  UNK rate barely moves for French (accents are in the vocabulary): it catches new scripts, not
+  new Latin-alphabet languages.
 - **Docker:**
   - Airflow (`airflow-docker-*` targets) logs to a separate MLflow store, UI on port 5001.
   - GPU training (`train-gpu`, NVIDIA only, Windows/Linux) is ~1.5× faster than CPU for E2.
@@ -109,9 +114,9 @@ Not done yet, roughly in plan order:
 - E4: recall-weighted loss + tuned threshold.
 - Model selection and registry alias.
 - Test-split evaluation.
-- Monitoring report (`make monitor` is TODO): read `artifacts/telemetry/events.jsonl`, compare
-  with validation baselines, simulate an incident (e.g. French prompts: UNK rate / label mix /
-  confidence shift), alert thresholds and actions.
+- Monitoring evidence for the selected model: `make export-web MODEL=<final>` (stores the
+  reference profile), then `make monitor-simulate MODEL=<final>` from a clean commit, commit
+  `reports/monitoring/`.
 - CI additions.
 
 ## Machines

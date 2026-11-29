@@ -5,13 +5,31 @@
 //
 // The cases (text + Python output) are in parity_fixture.json under "e2e", written by the
 // exporter. Spans must match exactly (start, end, label, in code points); scores within 1e-3
-// (float32 vs float64 averaging); redacted text exactly.
+// (float32 vs float64 averaging); redacted text exactly. The telemetry statistics the browser
+// would send must equal src/monitoring/profile.py:redaction_stats (the monitoring simulation and
+// reference profiles rely on it).
 import fs from "node:fs";
 import path from "node:path";
 import * as tf from "@tensorflow/tfjs";
-import { loadBundle } from "../src/redactor.js";
+import { loadBundle, telemetryEvent } from "../src/redactor.js";
 
 const SCORE_TOLERANCE = 1e-3;
+
+const close = (a, b, tol) => (a === null || b === null ? a === b : Math.abs(a - b) <= tol);
+
+function sameStats(event, py) {
+  const labels = (o) => JSON.stringify(Object.entries(o).sort());
+  return (
+    event.n_chars === py.n_chars &&
+    event.n_windows === py.n_windows &&
+    event.n_spans === py.n_spans &&
+    event.low_conf_spans === py.low_conf_spans &&
+    labels(event.label_counts) === labels(py.label_counts) &&
+    close(event.unk_rate, py.unk_rate, 1e-4) &&
+    close(event.redacted_char_rate, py.redacted_char_rate, 1e-4) &&
+    close(event.mean_score, py.mean_score, SCORE_TOLERANCE)
+  );
+}
 
 function sameSpans(a, b) {
   if (a.length !== b.length) return false;
@@ -40,6 +58,9 @@ async function main() {
     ms += out.latency_ms;
     if (!sameSpans(out.spans, c.spans) || out.redacted_text !== c.redacted_text) {
       mismatches.push({ case: i, python: c.spans, javascript: out.spans });
+    } else if (c.stats) {
+      const event = telemetryEvent(out, { backend: "cpu", threshold: 0.5, wordSnap: false });
+      if (!sameStats(event, c.stats)) mismatches.push({ case: i, python: c.stats, javascript: event });
     }
   }
   const result = {

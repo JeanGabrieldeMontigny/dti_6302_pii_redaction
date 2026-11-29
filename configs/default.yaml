@@ -81,3 +81,25 @@ tracking:
 
 artifacts:
   dir: artifacts
+
+# --- Monitoring (checkpoint 4): privacy-safe telemetry from the web app, compared with the
+# deployed model's reference profile (validation documents). See src/monitoring/report.py.
+monitoring:
+  telemetry_path: artifacts/telemetry/events.jsonl        # written by `make serve`
+  simulated_telemetry_path: artifacts/telemetry/simulated.jsonl
+  report_dir: reports/monitoring
+  reference_docs: 1000      # validation documents behind each model's reference profile
+  thresholds:
+    min_events: 20          # a day is evaluated only with this many redactions
+    # Prediction-signal limits come from bootstrapping same-size samples of the reference
+    # (its own sampling noise); the fixed values below are floors.
+    bootstrap_quantile: 0.995
+    bootstrap_samples: 1000
+    unk_rate_abs: 0.005     # UNK rate alert: above max(abs, ratio x reference)
+    unk_rate_ratio: 3.0
+    label_js_distance: 0.2  # label mix vs reference (Jensen-Shannon distance, base 2)
+    spans_per_1k_ratio_min: 0.5   # under-redaction: below this share of the reference
+    spans_per_1k_ratio_max: 1.25  # over-redaction: above this multiple of the reference
+    low_conf_margin: 0.10   # low-confidence span share above reference + margin
+    latency_p95_ms: 500     # operational target: redaction must not delay sending
+    error_rate: 0.05

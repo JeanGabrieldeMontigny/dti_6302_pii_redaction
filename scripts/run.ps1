@@ -114,6 +114,12 @@ $Tasks = [ordered]@{
             $serveArgs = @("run", "python", "-m", "src.serving.server")
             if ($Model) { $serveArgs += @("--model", $Model) }
             Invoke-Native "uv" $serveArgs })
+    "monitor"             = @("Monitoring report over the web app's telemetry", {
+            Invoke-Native "uv" @("run", "python", "-m", "src.monitoring.report") })
+    "monitor-simulate"    = @("Simulated production week (normal, drift, latency) with -Model", {
+            $simArgs = @("run", "python", "-m", "src.monitoring.simulate")
+            if ($Model) { $simArgs += @("--model", $Model) }
+            Invoke-Native "uv" $simArgs })
     "hooks"               = @("Install the git pre-commit hooks (once per clone)", {
             Invoke-Native "uv" @("run", "pre-commit", "install") })
     "train-gpu"           = @("Train -Config on the NVIDIA GPU (Docker); see docs/HOW_TO_RUN.md", {

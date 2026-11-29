@@ -221,13 +221,23 @@ def e2e_fixture(model, spec: dict, model_version: str, texts: list[str]) -> list
     """What the Python reference redactor returns for ``texts``: the JavaScript redactor
     (``web/src/redactor.js``) must return the same spans and redacted text."""
     from src.models.predict import KerasTagger
+    from src.monitoring.profile import redaction_stats
     from src.serving.redactor import Redactor
 
-    redactor = Redactor(KerasTagger(model, spec), model_version)
+    tagger = KerasTagger(model, spec)
+    redactor = Redactor(tagger, model_version)
     cases = []
     for text in texts:
         out = redactor.redact(text)
-        cases.append({"text": text, "spans": out["spans"], "redacted_text": out["redacted_text"]})
+        stats = redaction_stats(text, out["spans"], tagger.vocab, tagger.window, tagger.stride)
+        cases.append(
+            {
+                "text": text,
+                "spans": out["spans"],
+                "redacted_text": out["redacted_text"],
+                "stats": stats,  # what the browser's telemetry must report (monitoring parity)
+            }
+        )
     return cases
 
 
@@ -236,6 +246,7 @@ def export_model(
     out_root: Path,
     parity_texts: list[str] | None = None,
     e2e_texts: list[str] | None = None,
+    reference_texts: list[str] | None = None,
 ) -> Path:
     """Write the TF.js bundle for ``model_dir`` to ``out_root/<model_version>/``.
 
@@ -258,6 +269,14 @@ def export_model(
         fixture = parity_fixture(model, spec, parity_texts)
         fixture["e2e"] = e2e_fixture(model, spec, model_dir.name, e2e_texts or parity_texts)
         (out / PARITY_FILE).write_text(json.dumps(fixture, ensure_ascii=False))
+    if reference_texts:
+        from src.models.predict import KerasTagger
+        from src.monitoring.profile import REFERENCE_FILE
+        from src.monitoring.simulate import build_reference
+
+        spec = json.loads((model_dir / PREPROCESSING_FILE).read_text())
+        ref = build_reference(KerasTagger(model, spec), reference_texts, model_dir.name)
+        (out / REFERENCE_FILE).write_text(json.dumps(ref, indent=1))
     return out
 
 
@@ -273,8 +292,11 @@ PARITY_TEXTS = [
 E2E_DOCS = 40  # validation documents added to the end-to-end check by `export-web`
 
 
-def validation_texts(cfg: dict, n: int = E2E_DOCS, seed: int = 0) -> list[str]:
-    """A seeded sample of validation documents, including the longest (most windows)."""
+def validation_texts(
+    cfg: dict, n: int = E2E_DOCS, seed: int = 0, include_longest: bool = True
+) -> list[str]:
+    """A seeded sample of validation documents, optionally starting with the 5 longest (most
+    windows, for the parity check)."""
     from src.config import resolve_path
     from src.data.io import read_split
 
@@ -282,7 +304,9 @@ def validation_texts(cfg: dict, n: int = E2E_DOCS, seed: int = 0) -> list[str]:
     if not path.exists():
         return []
     df = read_split(path)
-    longest = df.loc[df["text"].str.len().nlargest(5).index, "text"].tolist()
+    longest = (
+        df.loc[df["text"].str.len().nlargest(5).index, "text"].tolist() if include_longest else []
+    )
     sample = df["text"].sample(n=max(n - len(longest), 0), random_state=seed).tolist()
     return longest + sample
 
@@ -306,6 +330,9 @@ def main(argv: list[str] | None = None) -> None:
         Path(args.out) if args.out else root / "web_models",
         PARITY_TEXTS,
         PARITY_TEXTS + validation_texts(cfg),
+        validation_texts(
+            cfg, cfg.get("monitoring", {}).get("reference_docs", 1000), include_longest=False
+        ),
     )
     size = (out / WEIGHTS_FILE).stat().st_size
     print(json.dumps({"model_version": model_dir.name, "out": str(out), "weights_bytes": size}))

@@ -4,7 +4,7 @@ Step-by-step guide to what currently works on the `cp3-keras-baseline` branch: t
 regex baseline, Keras model training, MLflow, Airflow (in Docker, on any OS), the pipeline Docker
 image, and tests.
 
-Not built yet: the monitoring report (`make monitor` is still a placeholder).
+Every task in the course rubric now has a command; see the task reference (section 3).
 
 ---
 
@@ -108,6 +108,7 @@ YAML/TOML and private keys. If a hook fixed something, the commit stops: review 
 | `redact` | redact `TEXT` / `-Text` with a trained model (section 8) | ~5 s |
 | `web-setup` / `export-web` | install the web dependencies / export `MODEL` to TF.js and check parity with Keras and Python (section 8) | ~1–3 min |
 | `serve` | the web app with the exported `MODEL`, <http://localhost:8000> (section 8) | |
+| `monitor` / `monitor-simulate` | monitoring report over the web app's telemetry / over a simulated production week with an incident (section 8) | ~5 s / ~20 s |
 | `train-gpu` | `train` on an NVIDIA GPU in Docker (section 12) | E2: ~7.6 min/epoch (RTX 5090) vs ~11 on CPU |
 | `hooks` | install the git pre-commit hooks (section 2) | |
 | `pipeline` | every step without Airflow. Trains with `CONFIG` (**default config = slow full model**) | |
@@ -464,6 +465,40 @@ node web/scripts/browser_smoke.mjs http://127.0.0.1:8000 screenshot.png
 It loads the page, redacts and sends a sample, and checks that the telemetry was accepted and
 contains none of the prompt. `make test` runs the same check on a small model when Chromium is
 installed, and CI always does.
+
+### Monitoring: `monitor`, `monitor-simulate`
+
+Production has **no labels**: telemetry carries no text, so nobody can check a redaction. The
+report therefore watches proxies, per day, against the deployed model's **reference profile**
+(the model on 1,000 validation documents, written by `export-web` as
+`monitoring_reference.json`):
+
+| Signal | Alert when | Action |
+| --- | --- | --- |
+| UNK rate (unseen characters) | above max(0.005, 3 × reference) | investigate upstream input (new script, encoding) |
+| Label mix (JS distance) | above the calibrated limit | check the new population; retrain if it changed |
+| Spans per 1k characters | below / above the calibrated band | below: possible silent under-redaction → roll back; above: over-redaction |
+| Low-confidence span share | above the calibrated limit | investigate drift; lower the threshold until retrained |
+| Latency p95 | above 500 ms | check backend mix (CPU fallback); smaller model / WASM |
+| Error rate | above 5% | inspect error codes; roll back on `MODEL_ERROR` |
+
+The prediction-signal limits are **calibrated**: the report bootstraps same-size samples of the
+reference documents and uses their 99.5th percentile, because a day's label mix varies by
+sampling noise alone (a fixed limit of 0.2 fired on a normal day at 60 prompts per day). The
+thresholds are in `configs/default.yaml` → `monitoring`.
+
+```bash
+make monitor                    # Windows: scripts\run.cmd monitor   (telemetry from `serve`)
+make monitor-simulate MODEL=e2  # Windows: scripts\run.cmd monitor-simulate -Model e2
+```
+
+`monitor` writes `reports/monitoring/live.{md,json,png}` from `artifacts/telemetry/events.jsonl`.
+`monitor-simulate` runs the real model on a **simulated week**: four normal days of validation
+prompts, two days where half the prompts are French-Canadian (synthetic, out of the training
+distribution), and a day where most clients fall back to the CPU backend. Prediction statistics
+come from the model; only latency is simulated. Expected: no alert on days 1–4, `label_drift`
+(and `over_redaction`) on days 5–6, `latency` on day 7. Output:
+`reports/monitoring/simulated_incident.{md,json,png}`.
 
 ---
 
