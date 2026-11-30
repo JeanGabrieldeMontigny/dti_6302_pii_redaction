@@ -9,7 +9,7 @@
 | char_recall | 0.9728 |
 | type_macro_f1 | 0.9805 |
 | type_accuracy | 0.9855 |
-| ms_per_doc | 4.6571 |
+| ms_per_doc | 3.0125 |
 
 ## Per label
 
