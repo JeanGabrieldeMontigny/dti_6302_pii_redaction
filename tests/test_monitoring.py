@@ -108,6 +108,16 @@ def test_shifted_traffic_fires_the_right_alert(reference, change, signal):
     assert all(a["action"] for a in alerts)
 
 
+def test_lower_limit_needs_a_material_drop(reference):
+    """Under-redaction (a rollback) needs both: below the bootstrap null and below
+    spans_per_1k_ratio_min of the reference. A 25% dip is not material."""
+    rng = np.random.default_rng(8)
+    current = profile([_event(rng, spans=6) for _ in range(60)])  # 75% of the usual 8
+    alerts = evaluate(current, reference, {})
+    assert "under_redaction" not in {a["signal"] for a in alerts}
+    assert current["limits"]["spans_per_1k_low"] <= 0.5 * reference["spans_per_1k_chars"] + 1e-9
+
+
 def test_unk_rate_and_error_alerts(reference):
     rng = np.random.default_rng(4)
     events = [_event(rng) | {"unk_rate": 0.05} for _ in range(40)]

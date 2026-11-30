@@ -540,7 +540,7 @@ model on 1,000 validation documents, stored with the export):
 | Unknown-character rate | input | > max(0.005, 3 × reference) | investigate upstream input (script, encoding) |
 | Error rate (`EMPTY_INPUT`, `INPUT_TOO_LONG`, `MODEL_ERROR`) | input / service | > 5% | inspect codes; roll back on model errors |
 | Label mix (Jensen-Shannon distance) | prediction | > calibrated limit | check the population; retrain if it changed |
-| Spans per 1k characters | prediction | outside calibrated band | below: possible under-redaction → roll back; above: over-redaction |
+| Spans per 1k characters | prediction | below: < 0.5 × reference and the calibrated limit; above: > 1.25 × reference and the calibrated limit | below: possible under-redaction → roll back; above: over-redaction |
 | Low-confidence span share | prediction | > calibrated limit | investigate drift; lower threshold until retrained |
 | Latency p95 | service | > 500 ms | check backend mix (CPU fallback); smaller model or WASM |
 

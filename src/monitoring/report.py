@@ -95,15 +95,17 @@ def null_limits(reference: dict, n_docs: int, t: dict, seed: int = 0) -> dict | 
 
 
 def limits_for(current: dict, reference: dict, t: dict) -> dict:
-    """The effective limit of every signal for this window: config floors, raised to the
-    bootstrap null of the reference where available."""
+    """The effective limit of every signal for this window. A signal alerts only when the change
+    is both material (beyond the config limit) and beyond sampling noise (the bootstrap null of
+    the reference, where available): the more lenient of the two, i.e. the larger upper limit
+    and the smaller lower limit."""
     null = null_limits(reference, current["n_redactions"], t) or {}
     ref_rate = reference["spans_per_1k_chars"]
     return {
         "unk_rate": max(t["unk_rate_abs"], t["unk_rate_ratio"] * reference["unk_rate"]),
         "label_js_distance": max(t["label_js_distance"], null.get("label_js_distance", 0.0)),
-        "spans_per_1k_low": max(
-            t["spans_per_1k_ratio_min"] * ref_rate, null.get("spans_per_1k_low", 0.0)
+        "spans_per_1k_low": min(
+            t["spans_per_1k_ratio_min"] * ref_rate, null.get("spans_per_1k_low", ref_rate)
         ),
         "spans_per_1k_high": max(
             t["spans_per_1k_ratio_max"] * ref_rate, null.get("spans_per_1k_high", 0.0)
