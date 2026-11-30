@@ -421,6 +421,56 @@ recall-precision trade-off) and the loss of every epoch is exported (`*_loss_cur
 `*_epoch_history.csv`). `make compare` collects all models into
 `reports/experiments/comparison.md`.
 
+### Model selection
+
+All runs below were trained on the same machine (Mac mini M6, CPU), from clean commits, on data
+version `658e29cded93`, and evaluated on validation with `make evaluate` (`DECODE=best` = the
+decode sweep's recommendation: highest recall with char precision ≥ 0.85). Browser p95 is
+measured on 200 validation prompts by `make latency` (GPU = Apple M6 via Metal; software =
+WebGL on SwiftShader, a pessimistic low-end device). Full table:
+[`reports/evaluation/validation/comparison.md`](reports/evaluation/validation/comparison.md).
+
+| Run | What changes | Decoding | Recall | Char precision | Unseen recall (adj.) | Memorisation gap | Browser p95 GPU / software |
+| --- | --- | --- | ---: | ---: | ---: | ---: | --- |
+| E0 regex | rules | - | 0.329 | 0.993 | 0.313 | 0.013 | - |
+| E1 | small CNN, 10% data, 3 epochs | tuned | 0.780 | 0.874 | 0.748 | 0.025 | - |
+| E2a | dilated CNN, 10% data, 3 epochs | tuned | 0.948 | 0.873 | 0.886 | 0.039 | - |
+| E2 | dilated CNN, full data, 10 epochs | t=0.5 | 0.953 | 0.981 | 0.885 | 0.044 | 17 / 181 ms |
+| **E2 (selected)** | | **t=0.05 + whole words** | **0.985** | **0.867** | **0.937** | **0.030** | **17 / 181 ms** |
+| E3 | E2 + bidirectional GRU | t=0.05 + whole words | 0.985 | 0.883 | 0.934 | 0.034 | 380 / 1,021 ms |
+| E4 | E2 + recall-weighted loss (O weight 0.3) | t=0.1 | 0.985 | 0.859 | 0.937 | 0.029 | same as E2 |
+
+*Unseen recall (adj.)*: recall on PII values that never occur in train, adjusted for label mix;
+*memorisation gap*: the adjusted seen − unseen recall difference (the regex baseline, which
+cannot memorise, shows 0.013).
+
+**Selected: E2 with tuned decoding** (`e2_dilated_cnn-c248229c`, threshold 0.05 + whole-word
+snap), registered as `pii-redactor@champion` by `make promote`
+([`reports/registry/champion.json`](reports/registry/champion.json)).
+
+- **More data and a wider receptive field matter most:** E1 → E2a (+0.17 recall at the same
+  data) → E2 (+0.04 from 10× the data).
+- **Decoding is the cheapest recall lever:** lowering the threshold from 0.5 to 0.05 with word
+  snap takes E2 from 0.953 to 0.985 recall at 0.867 char precision, with no retraining. For a
+  privacy filter, a miss leaks PII while an extra redaction only removes context, so we take
+  the high-recall point that keeps precision above 0.85.
+- **E3 (BiGRU) adds no accuracy that survives noise** (+0.016 precision at the same recall, −0.003
+  unseen recall) and is **22× slower in the browser**: the recurrent layer runs character by
+  character, so it does not parallelise on the GPU, and it misses the 500 ms target on the
+  software renderer. Rejected on latency.
+- **E4 (recall-weighted loss) only moves the operating point.** At the default threshold it
+  catches more (0.967 vs 0.953), but its precision-recall curve matches E2's (precision at
+  recall ≥ 0.98: 0.918 vs 0.914). Threshold tuning on E2 gets the same result without changing
+  the loss, so the simpler model wins.
+- **Generalisation, not memorisation:** E2 catches 93.7% of PII values it never saw in training.
+  Its memorisation gap (0.030) is only 0.017 above the regex baseline's.
+- **Reproducible:** retraining E2 from the same commit on the same machine reproduced every
+  metric exactly.
+- Weakest labels with tuned decoding: occupation (0.85 recall), age (0.92) and education level
+  (0.95) (see `reports/evaluation/e2_dilated_cnn_best_decode_validation.md`).
+
+The test split was evaluated once, after this selection: see [Test results](#test-results).
+
 **Pause / resume:** the training state is backed up after every epoch
 (`artifacts/checkpoints/`). An interrupted `train` (Ctrl+C, crash, reboot) continues from its last
 completed epoch when the same command is run again, in the same MLflow run (tag `resumed=true`).

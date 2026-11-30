@@ -1,0 +1,22 @@
+{
+  "registered_model": "pii-redactor",
+  "alias": "champion",
+  "model_version": "e2_dilated_cnn-c248229c",
+  "run_id": "c248229c4d004afbb80c525918c734ba",
+  "data_version": "658e29cded93",
+  "train_git_commit": "05b6a47",
+  "decode": {
+    "threshold": 0.05,
+    "word_snap": true
+  },
+  "validation": {
+    "detection_recall": 0.9852,
+    "char_precision": 0.8672,
+    "type_macro_f1": 0.9769,
+    "unseen_recall_adjusted": 0.9374,
+    "memorisation_gap": 0.0299
+  },
+  "browser_p95_gpu_ms": 16.7,
+  "browser_p95_software_ms": 181.2,
+  "registry_version": 1
+}

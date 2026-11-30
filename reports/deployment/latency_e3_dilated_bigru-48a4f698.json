@@ -12,10 +12,10 @@
       "model_version": "e3_dilated_bigru-48a4f698",
       "prompts": 200,
       "chars_median": 765,
-      "load_and_warmup_ms": 7529,
-      "p50_ms": 383,
-      "p95_ms": 398,
-      "max_ms": 2243
+      "load_and_warmup_ms": 1211,
+      "p50_ms": 372.8,
+      "p95_ms": 379.8,
+      "max_ms": 427.6
     },
     "software": {
       "gpu_requested": false,
@@ -24,10 +24,10 @@
       "model_version": "e3_dilated_bigru-48a4f698",
       "prompts": 200,
       "chars_median": 765,
-      "load_and_warmup_ms": 31101,
-      "p50_ms": 5265.6,
-      "p95_ms": 6174.6,
-      "max_ms": 9837.9
+      "load_and_warmup_ms": 6094,
+      "p50_ms": 824.1,
+      "p95_ms": 1021.3,
+      "max_ms": 2851.5
     }
   }
 }
