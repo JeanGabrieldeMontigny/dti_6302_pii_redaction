@@ -108,9 +108,10 @@ $Tasks = [ordered]@{
             Invoke-Native "uv" ($redactArgs + @($Text)) })
     "web-setup"           = @("Install the web app's JavaScript dependencies (Node.js 20+)", {
             Invoke-Native "npm" @("ci", "--prefix", "web") })
-    "export-web"          = @("Export -Model to TF.js + check parity with Keras", {
+    "export-web"          = @("Export -Model to TF.js + check parity with Keras; -Decode best deploys the tuned decoding", {
             $exportArgs = @("run", "python", "-m", "src.serving.export_tfjs", "--check")
             if ($Model) { $exportArgs += @("--model", $Model) }
+            if ($Decode) { $exportArgs += @("--decode", $Decode) }
             Invoke-Native "uv" $exportArgs })
     "serve"               = @("Web app on http://localhost:8000 with the exported -Model (export-web first)", {
             $serveArgs = @("run", "python", "-m", "src.serving.server")

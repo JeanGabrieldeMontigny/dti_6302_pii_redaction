@@ -53,6 +53,27 @@ def _saved_model(tmp_path: Path, arch: str) -> Path:
     return model_dir
 
 
+def test_export_can_deploy_the_decode_sweep_recommendation(tmp_path):
+    model_dir = _saved_model(tmp_path, "cnn_small")
+    configured = export_model(model_dir, tmp_path / "configured", TEXTS)
+    assert json.loads((configured / "preprocessing.json").read_text())["decode"] == {
+        "threshold": 0.5,
+        "word_snap": False,
+    }
+    with pytest.raises(RuntimeError, match="decode-sweep"):  # card without a recommendation
+        export_model(model_dir, tmp_path / "best", TEXTS, decode="best")
+
+    best = {"threshold": 0.05, "word_snap": True, "detection_recall": 0.98, "char_precision": 0.9}
+    card = json.loads((model_dir / "model_card.json").read_text()) | {"decode_sweep_best": best}
+    (model_dir / "model_card.json").write_text(json.dumps(card))
+    out = export_model(model_dir, tmp_path / "best", TEXTS, decode="best")
+    decode = json.loads((out / "preprocessing.json").read_text())["decode"]
+    assert decode["threshold"] == 0.05 and decode["word_snap"] is True
+    assert decode["source"] == "decode_sweep"
+    # the trained model's own settings are untouched
+    assert json.loads((model_dir / "preprocessing.json").read_text())["decode"]["threshold"] == 0.5
+
+
 @pytest.mark.parametrize("arch", ARCHS)
 def test_export_writes_a_complete_layers_model(tmp_path, arch):
     model_dir = _saved_model(tmp_path, arch)

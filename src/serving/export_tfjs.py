@@ -8,13 +8,16 @@ exporter writes the format directly:
 - ``model.json``: ``format: layers-model``, the graph as a Keras-2-style functional config (what
   ``tf.loadLayersModel`` reads), and a weights manifest.
 - ``group1-shard1of1.bin``: every weight as little-endian float32, in manifest order.
-- ``preprocessing.json`` and ``model_card.json``, copied unchanged: the browser encodes text,
-  windows it and decodes spans with exactly the settings training used.
+- ``preprocessing.json`` and ``model_card.json``: the browser encodes text, windows it and
+  decodes spans with exactly the settings training used. With ``--decode best``, the decoding
+  settings are the decode sweep's recommendation from the model card (the deployed operating
+  point), recorded with ``source: decode_sweep``. The parity fixtures and the monitoring
+  reference use the same settings.
 
 An unsupported layer raises ``UnsupportedLayerError``: a new architecture (e.g. a recurrent one)
 must add its mapping here and pass the parity check before it can be deployed.
 
-    uv run python -m src.serving.export_tfjs --model e2 [--out artifacts/web_models]
+    uv run python -m src.serving.export_tfjs --model e2 [--decode best] [--out artifacts/web_models]
 """
 
 from __future__ import annotations
@@ -247,11 +250,14 @@ def export_model(
     parity_texts: list[str] | None = None,
     e2e_texts: list[str] | None = None,
     reference_texts: list[str] | None = None,
+    decode: str = "configured",
 ) -> Path:
     """Write the TF.js bundle for ``model_dir`` to ``out_root/<model_version>/``.
 
     ``parity_texts``: windows for the model-level check (probabilities); ``e2e_texts``: texts for
     the end-to-end check (spans and redacted text), both stored in ``parity_fixture.json``.
+    ``decode``: ``configured`` (training config) or ``best`` (the model card's decode-sweep
+    recommendation) decoding settings in the bundle.
     """
     import keras
 
@@ -261,11 +267,14 @@ def export_model(
     out.mkdir(parents=True, exist_ok=True)
     (out / MODEL_JSON).write_text(json.dumps(model_json))
     (out / WEIGHTS_FILE).write_bytes(weights)
-    for name in (PREPROCESSING_FILE, CARD_FILE):
-        if (model_dir / name).exists():
-            shutil.copy2(model_dir / name, out / name)
+    if (model_dir / CARD_FILE).exists():
+        shutil.copy2(model_dir / CARD_FILE, out / CARD_FILE)
+    spec = deployed_spec(model_dir, decode)
+    if decode == "configured":  # byte-identical to what training wrote
+        shutil.copy2(model_dir / PREPROCESSING_FILE, out / PREPROCESSING_FILE)
+    else:
+        (out / PREPROCESSING_FILE).write_text(json.dumps(spec))
     if parity_texts:
-        spec = json.loads((model_dir / PREPROCESSING_FILE).read_text())
         fixture = parity_fixture(model, spec, parity_texts)
         fixture["e2e"] = e2e_fixture(model, spec, model_dir.name, e2e_texts or parity_texts)
         (out / PARITY_FILE).write_text(json.dumps(fixture, ensure_ascii=False))
@@ -274,10 +283,33 @@ def export_model(
         from src.monitoring.profile import REFERENCE_FILE
         from src.monitoring.simulate import build_reference
 
-        spec = json.loads((model_dir / PREPROCESSING_FILE).read_text())
         ref = build_reference(KerasTagger(model, spec), reference_texts, model_dir.name)
         (out / REFERENCE_FILE).write_text(json.dumps(ref, indent=1))
     return out
+
+
+def deployed_spec(model_dir: Path, decode: str = "configured") -> dict:
+    """The model's ``preprocessing.json``, with the decode sweep's recommended decoding settings
+    when ``decode == "best"``."""
+    spec = json.loads((model_dir / PREPROCESSING_FILE).read_text())
+    if decode == "configured":
+        return spec
+    if decode != "best":
+        raise ValueError(f"decode must be 'configured' or 'best', not {decode!r}")
+    card = json.loads((model_dir / CARD_FILE).read_text())
+    best = card.get("decode_sweep_best")
+    if not best:
+        raise RuntimeError(f"{model_dir.name} has no decode-sweep recommendation; run decode-sweep")
+    spec["decode"] = {
+        "threshold": float(best["threshold"]),
+        "word_snap": bool(best["word_snap"]),
+        "source": "decode_sweep",
+        "validation": {
+            "detection_recall": round(best["detection_recall"], 4),
+            "char_precision": round(best["char_precision"], 4),
+        },
+    }
+    return spec
 
 
 PARITY_TEXTS = [
@@ -321,6 +353,12 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument(
         "--check", action="store_true", help="then run the TF.js parity check (needs Node.js)"
     )
+    parser.add_argument(
+        "--decode",
+        choices=["configured", "best"],
+        default="configured",
+        help="decoding settings to deploy: training config or the decode sweep's best",
+    )
     args = parser.parse_args(argv)
     cfg = load_config()
     root = resolve_path(cfg["artifacts"]["dir"])
@@ -333,9 +371,20 @@ def main(argv: list[str] | None = None) -> None:
         validation_texts(
             cfg, cfg.get("monitoring", {}).get("reference_docs", 1000), include_longest=False
         ),
+        decode=args.decode,
     )
     size = (out / WEIGHTS_FILE).stat().st_size
-    print(json.dumps({"model_version": model_dir.name, "out": str(out), "weights_bytes": size}))
+    decoding = json.loads((out / PREPROCESSING_FILE).read_text())["decode"]
+    print(
+        json.dumps(
+            {
+                "model_version": model_dir.name,
+                "out": str(out),
+                "weights_bytes": size,
+                "decode": {k: decoding[k] for k in ("threshold", "word_snap")},
+            }
+        )
+    )
     if args.check:
         raise SystemExit(check_parity(out))
 

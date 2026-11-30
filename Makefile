@@ -78,8 +78,8 @@ redact:  ## Redact TEXT="..." with a trained model (MODEL=e2 optional, WORD_SNAP
 web-setup:  ## Install the web app's JavaScript dependencies (Node.js 20+; once per clone)
 	npm ci --prefix web
 
-export-web:  ## Export MODEL (version or experiment prefix) to TF.js + check parity with Keras
-	uv run python -m src.serving.export_tfjs --check $(if $(MODEL),--model $(MODEL))
+export-web:  ## Export MODEL to TF.js + check parity with Keras; DECODE=best deploys the tuned decoding
+	uv run python -m src.serving.export_tfjs --check $(if $(MODEL),--model $(MODEL)) $(if $(DECODE),--decode $(DECODE))
 
 hooks:  ## Install the git pre-commit hooks (once per clone)
 	uv run pre-commit install
