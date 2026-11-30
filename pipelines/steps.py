@@ -624,23 +624,36 @@ def epoch_history(cfg: dict, split: str = "validation") -> dict:
 def compare(cfg: dict, split: str = "validation") -> dict:
     """Build a side-by-side comparison from every run's committed summary files.
 
-    - ``split=validation``: training-time evaluations -> ``reports/experiments/comparison.md``.
-    - any other split (``test``): ``evaluate`` step outputs -> ``reports/evaluation/<split>/``.
+    - ``evaluate`` step outputs for ``split`` (unseen-value slice, configured and tuned decoding)
+      plus browser latency -> ``reports/evaluation/<split>/comparison.md``: the selection table.
+    - ``split=validation`` also: training-time evaluations ->
+      ``reports/experiments/comparison.md``.
     """
     from src.models.compare import build_comparison
 
     min_precision = cfg["evaluation"]["decode_sweep"]["min_char_precision"]
+    out = {}
     if split == "validation":
-        out = build_comparison(
+        out["training"] = build_comparison(
             baseline_dir=resolve_path(cfg["evaluation"]["report_dir"]),
             experiments_dir=resolve_path(cfg["train"]["report_dir"]),
             split=split,
             min_char_precision=min_precision,
         )
-    else:
-        eval_dir = _final_report_dir(cfg)
-        out = build_comparison(eval_dir, eval_dir, split, min_precision, out_dir=eval_dir / split)
-    log.info("Comparison written to %s", out["markdown"])
+        log.info("Training-time comparison written to %s", out["training"]["markdown"])
+    eval_dir = _final_report_dir(cfg)
+    if any(eval_dir.glob(f"*_{split}.json")):
+        out["evaluation"] = build_comparison(
+            eval_dir,
+            eval_dir,
+            split,
+            min_precision,
+            out_dir=eval_dir / split,
+            latency_dir=resolve_path(cfg["evaluation"].get("latency_dir", "reports/deployment")),
+        )
+        log.info("Evaluation comparison written to %s", out["evaluation"]["markdown"])
+    if not out:
+        raise FileNotFoundError(f"no {split} evaluations found; run evaluate first")
     return out
 
 
@@ -710,9 +723,14 @@ def evaluate(
             "model_family": "keras",
             "model_version": card["model_version"],
             "source_run_id": card["mlflow_run_id"],
+            # A clean evaluation of a model trained from uncommitted code is still not evidence.
+            "train_git_commit": card.get("git_commit", "unknown"),
+            "train_git_dirty": card.get("git_dirty", "unknown"),
         }
         extra |= {
             "model_version": card["model_version"],
+            "train_git_commit": card.get("git_commit", "unknown"),
+            "train_git_dirty": card.get("git_dirty", "unknown"),
             "n_params": card.get("n_params"),
             "model_size_bytes": card.get("model_size_bytes"),
             "decode_threshold": span_model.threshold,

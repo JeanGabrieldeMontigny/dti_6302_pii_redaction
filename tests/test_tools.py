@@ -95,6 +95,33 @@ def test_comparison_report(tmp_path):
     assert "**0.800**" in md  # best model per label is bolded
     table = pd.read_csv(exp / "comparison.csv")
     assert list(table["model"]) == ["regex_baseline", "e1", "e2"]
+    assert "browser_p95_gpu_ms" not in table  # no latency measured: column dropped
+
+
+def test_comparison_adds_browser_latency(tmp_path):
+    exp, lat = tmp_path / "evaluation", tmp_path / "deployment"
+    exp.mkdir()
+    lat.mkdir()
+    _summary(exp, "e1", 0.5, model_version="e1-abc")
+    _summary(exp, "e2", 0.9, model_version="e2-def", train_git_dirty="true")
+    _summary(exp, "regex_baseline", 0.3)
+    (lat / "latency_e1-abc.json").write_text(
+        json.dumps(
+            {
+                "model_version": "e1-abc",
+                "settings": {"gpu": {"p95_ms": 11.2}, "software": {"p95_ms": 91.0}},
+            }
+        )
+    )
+    build_comparison(exp, exp, "validation", 0.85, out_dir=exp / "validation", latency_dir=lat)
+    table = pd.read_csv(exp / "validation" / "comparison.csv").set_index("model")
+    assert table.loc["e1", "browser_p95_gpu_ms"] == 11.2
+    assert table.loc["e1", "browser_p95_sw_ms"] == 91.0
+    assert pd.isna(table.loc["regex_baseline", "browser_p95_gpu_ms"])
+    # a clean evaluation of a model trained from uncommitted code is not evidence
+    assert table.loc["e2", "evidence"] == "no: model trained from uncommitted code"
+    assert table.loc["e1", "evidence"] == "yes"
+    assert "train_min" not in table  # columns empty for every model are dropped
 
 
 def test_status_flags_stalled_runs():

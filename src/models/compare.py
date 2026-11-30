@@ -29,6 +29,8 @@ def _evidence(s: dict, data_version: str) -> str:
     problems = []
     if s.get("git_dirty") != "false":
         problems.append("uncommitted code")
+    if s.get("train_git_dirty", "false") != "false":  # evaluations: the model's training run
+        problems.append("model trained from uncommitted code")
     if s.get("data_version") != data_version:
         problems.append("other data")
     if s.get("resumed_across_commits") == "true":
@@ -46,23 +48,40 @@ def _fmt_best(best: dict | None) -> str:
     )
 
 
+def _load_latency(latency_dir: Path | None) -> dict[str, dict]:
+    """Browser p95 per model version, from ``latency_<model_version>.json`` (``make latency``)."""
+    if latency_dir is None or not latency_dir.is_dir():
+        return {}
+    out = {}
+    for f in sorted(latency_dir.glob("latency_*.json")):
+        r = json.loads(f.read_text())
+        out[r["model_version"]] = {k: v["p95_ms"] for k, v in r["settings"].items()}
+    return out
+
+
 def build_comparison(
     baseline_dir: Path,
     experiments_dir: Path,
     split: str,
     min_char_precision: float,
     out_dir: Path | None = None,
+    latency_dir: Path | None = None,
 ) -> dict:
-    """Write ``comparison.{md,csv}`` to ``out_dir`` (default: ``experiments_dir``)."""
+    """Write ``comparison.{md,csv}`` to ``out_dir`` (default: ``experiments_dir``).
+
+    With ``latency_dir``, adds each model's browser p95 (GPU / software WebGL) where measured.
+    """
     summaries = _load_summaries(list(dict.fromkeys([baseline_dir, experiments_dir])), split)
     if not summaries:
         raise FileNotFoundError("no evaluation summaries found; run baseline / train first")
     # The data version most runs share is the reference; runs on other data are flagged.
     data_version = pd.Series([s.get("data_version") for s in summaries]).mode()[0]
 
+    latency = _load_latency(latency_dir)
     rows = []
     for s in summaries:
         size = s.get("model_size_bytes")
+        lat = latency.get(s.get("model_version"), {})
         secs = s.get("train_seconds")
         rows.append(
             {
@@ -76,6 +95,8 @@ def build_comparison(
                 "memorisation_gap": s.get("memorisation_gap"),
                 "decode": s.get("decode", "-"),
                 "ms_per_doc": s.get("ms_per_doc"),
+                "browser_p95_gpu_ms": lat.get("gpu"),
+                "browser_p95_sw_ms": lat.get("software"),
                 "n_params": s.get("n_params"),
                 "size_mb": round(size / 1e6, 2) if size else None,
                 "train_min": round(secs / 60, 1) if secs else None,
@@ -87,11 +108,10 @@ def build_comparison(
             }
         )
     table = pd.DataFrame(rows)
-    # Columns only some evaluations produce (unseen-value slice, decode setting): keep the
-    # training-time comparison unchanged when no summary has them.
-    for col, empty in (("unseen_recall_adj", None), ("memorisation_gap", None), ("decode", "-")):
-        if (table[col].isna() if empty is None else table[col] == empty).all():
-            table = table.drop(columns=col)
+    # Columns only some summaries produce (unseen-value slice and decode setting for evaluations,
+    # training time for training runs, browser latency once measured): drop them when empty.
+    empty = table.isna() | (table == "-")
+    table = table.loc[:, ~empty.all()]
 
     per_label = {}
     for s in summaries:
@@ -122,6 +142,8 @@ _FORMATS = {
     "size_mb": "{:.2f}",
     "train_min": "{:.1f}",
     "ms_per_doc": "{:.2f}",
+    "browser_p95_gpu_ms": "{:.0f}",
+    "browser_p95_sw_ms": "{:.0f}",
 }
 
 

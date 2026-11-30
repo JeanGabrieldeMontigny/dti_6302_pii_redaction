@@ -105,12 +105,14 @@ def test_train_step_produces_versioned_model(cfg, tmp_path):
     assert steps.epoch_history(cfg)["best_epoch"] == 1
     cfg["evaluation"]["report_dir"] = str(tmp_path / "baseline")
     steps.evaluate_baseline(cfg)
-    assert steps.compare(cfg)["models"] == 2
+    final = tmp_path / "final"
+    cfg["evaluation"]["final_report_dir"] = str(final)
+    cfg["evaluation"]["latency_dir"] = str(tmp_path / "deployment")
+    out = steps.compare(cfg)
+    assert out["training"]["models"] == 2 and "evaluation" not in out  # nothing evaluated yet
 
     # Final evaluation on test: the trained model and the baseline, each in its own MLflow run
     # linked to the evaluated model, with the unseen-value slice, then a test-split comparison.
-    final = tmp_path / "final"
-    cfg["evaluation"]["final_report_dir"] = str(final)
     ev = steps.evaluate(cfg, split="test")
     steps.evaluate(cfg, split="test", model="regex_baseline")
     assert (final / "smoke_cnn_test.md").read_text().count("value seen in training") == 1
@@ -121,7 +123,8 @@ def test_train_step_produces_versioned_model(cfg, tmp_path):
     run = mlflow.MlflowClient(cfg["tracking"]["tracking_uri"]).get_run(ev["run_id"])
     assert run.data.tags["source_run_id"] == result["run_id"]
     assert "test.recall.value_unseen" in run.data.metrics
-    assert steps.compare(cfg, split="test")["models"] == 2
+    assert summary["train_git_commit"] == card["git_commit"]
+    assert steps.compare(cfg, split="test")["evaluation"]["models"] == 2
     assert " decode |" in (final / "test" / "comparison.md").read_text()
     with pytest.raises(ValueError, match="decode"):
         steps.evaluate(cfg, decode="fastest")
