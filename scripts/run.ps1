@@ -100,6 +100,11 @@ $Tasks = [ordered]@{
             if ($Split) { $evalArgs += @("--split", $Split) }
             if ($Decode) { $evalArgs += @("--decode", $Decode) }
             Invoke-Pipeline $evalArgs })
+    "promote"             = @("Register -Model in the MLflow registry as pii-redactor@champion (-Decode best: tuned decoding)", {
+            $promoteArgs = @("promote")
+            if ($Model) { $promoteArgs += @("--model", $Model) }
+            if ($Decode) { $promoteArgs += @("--decode", $Decode) }
+            Invoke-Pipeline $promoteArgs })
     "redact"              = @("Redact -Text with a trained model (-Model e2, -WordSnap optional)", {
             if (-not $Text) { throw "pass the text to redact: scripts\run.cmd redact -Text `"...`"" }
             $redactArgs = @("run", "python", "-m", "src.serving.redactor")

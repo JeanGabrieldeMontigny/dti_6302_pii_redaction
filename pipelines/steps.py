@@ -797,6 +797,105 @@ def evaluate(
     }
 
 
+REGISTERED_MODEL = "pii-redactor"
+CHAMPION_ALIAS = "champion"
+
+
+def promote(cfg: dict, model: str | None = None, decode: str = "configured") -> dict:
+    """Register the selected model in the MLflow Model Registry and point ``champion`` at it.
+
+    Only evidence can be promoted: the model must come from a clean commit, on the current data,
+    with a validation evaluation of this exact model and decoding (``evaluate`` step). The
+    registered version records the deployed decoding settings, the validation metrics and the
+    browser latency. ``reports/registry/champion.json`` is the committed record of the choice.
+    """
+    import mlflow
+
+    from src.models.predict import find_model_dir
+
+    model_dir = find_model_dir(
+        resolve_path(cfg["artifacts"]["dir"]) / "models", model or cfg["model"]["name"] + "-"
+    )
+    card = json.loads((model_dir / "model_card.json").read_text())
+    if card.get("git_dirty") != "false":
+        raise RuntimeError(f"{model_dir.name} was trained from uncommitted code: not evidence")
+    if card.get("data_version") != data_version(cfg):
+        raise RuntimeError(f"{model_dir.name} was trained on other data than the current version")
+    experiment = card["architecture"]["name"]
+    name = experiment if decode == "configured" else f"{experiment}_best_decode"
+    eval_path = _final_report_dir(cfg) / f"{name}_validation.json"
+    if not eval_path.exists():
+        raise FileNotFoundError(f"{eval_path} not found: run evaluate for this model first")
+    ev = json.loads(eval_path.read_text())
+    if ev.get("model_version") != card["model_version"]:
+        raise RuntimeError(f"{eval_path.name} evaluates {ev.get('model_version')}, not this model")
+
+    latency_path = resolve_path(cfg["evaluation"].get("latency_dir", "reports/deployment"))
+    latency_path = latency_path / f"latency_{card['model_version']}.json"
+    latency = {}
+    if latency_path.exists():
+        settings = json.loads(latency_path.read_text())["settings"]
+        latency = {f"browser_p95_{k}_ms": v["p95_ms"] for k, v in settings.items()}
+
+    record = {
+        "registered_model": REGISTERED_MODEL,
+        "alias": CHAMPION_ALIAS,
+        "model_version": card["model_version"],
+        "run_id": card["mlflow_run_id"],
+        "data_version": card["data_version"],
+        "train_git_commit": card["git_commit"],
+        "decode": {"threshold": ev["decode_threshold"], "word_snap": ev["decode_word_snap"]},
+        "validation": {
+            k: _round(ev.get(k))
+            for k in (
+                "detection_recall",
+                "char_precision",
+                "type_macro_f1",
+                "unseen_recall_adjusted",
+                "memorisation_gap",
+            )
+        },
+        **latency,
+    }
+    mlflow.set_tracking_uri(resolve_tracking_uri(cfg["tracking"]["tracking_uri"]))
+    client = mlflow.MlflowClient()
+    if not client.search_registered_models(f"name='{REGISTERED_MODEL}'"):
+        client.create_registered_model(
+            REGISTERED_MODEL,
+            description="Character-level PII tagger deployed in the browser (TF.js).",
+        )
+    run_filter = f"name='{REGISTERED_MODEL}' and run_id='{card['mlflow_run_id']}'"
+    existing = client.search_model_versions(run_filter)
+    tags = {
+        "model_version": card["model_version"],
+        "decode_threshold": str(record["decode"]["threshold"]),
+        "decode_word_snap": str(record["decode"]["word_snap"]).lower(),
+        "data_version": card["data_version"],
+        "train_git_commit": card["git_commit"],
+        **{f"validation.{k}": str(v) for k, v in record["validation"].items()},
+        **{k: str(v) for k, v in latency.items()},
+    }
+    if existing:
+        version = existing[0].version
+        for k, v in tags.items():
+            client.set_model_version_tag(REGISTERED_MODEL, version, k, v)
+    else:
+        version = client.create_model_version(
+            REGISTERED_MODEL,
+            source=f"runs:/{card['mlflow_run_id']}/model",
+            run_id=card["mlflow_run_id"],
+            tags=tags,
+            description=f"{card['model_version']}, decoding {record['decode']}",
+        ).version
+    client.set_registered_model_alias(REGISTERED_MODEL, CHAMPION_ALIAS, version)
+    record["registry_version"] = int(version)
+    out = resolve_path("reports/registry")
+    out.mkdir(parents=True, exist_ok=True)
+    (out / f"{CHAMPION_ALIAS}.json").write_text(json.dumps(record, indent=2) + "\n")
+    log.info("%s@%s -> version %s (%s)", REGISTERED_MODEL, CHAMPION_ALIAS, version, model_dir.name)
+    return record
+
+
 def _round(x: float | None, digits: int = 4) -> float | None:
     return None if x is None else round(x, digits)
 
@@ -833,4 +932,5 @@ EXTRA_STEPS = {
     "epoch_history": epoch_history,
     "compare": compare,
     "evaluate": evaluate,
+    "promote": promote,
 }
