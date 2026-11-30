@@ -471,6 +471,27 @@ snap), registered as `pii-redactor@champion` by `make promote`
 
 The test split was evaluated once, after this selection: see [Test results](#test-results).
 
+### Test results
+
+Evaluated once, after selection, for the selected model and the regex baseline
+(`make evaluate SPLIT=test`; 99,990 documents, 850,168 entities; full table in
+[`reports/evaluation/test/comparison.md`](reports/evaluation/test/comparison.md)):
+
+| Model | Recall | Char precision | Type macro-F1 | Unseen recall (adj.) | Memorisation gap |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| E0 regex | 0.315 | 0.991 | 0.261 | 0.297 | −0.002 |
+| **E2, t=0.05 + whole words** | **0.979** | **0.856** | **0.977** | **0.906** | 0.053 |
+| *(E2 on validation)* | *0.985* | *0.867* | *0.977* | *0.937* | *0.030* |
+
+- Test is slightly harder than validation, as expected: its label distribution is shifted
+  relative to train (JS distance 0.12; validation is drawn from train). Recall drops by 0.006
+  and precision by 0.011.
+- The memorisation gap is larger on test (0.053 vs 0.030). 47% of test entities have values
+  never seen in training, and those are caught at 0.906 recall (label-mix adjusted).
+- Structured documents (forms, records) are harder than free text: 0.973 vs 0.986 recall, with
+  0.815 vs 0.912 precision. Locales are flat (US 0.978, international 0.980).
+- Weakest labels: occupation (0.83), company name (0.94), time (0.94), education level (0.95).
+
 **Pause / resume:** the training state is backed up after every epoch
 (`artifacts/checkpoints/`). An interrupted `train` (Ctrl+C, crash, reboot) continues from its last
 completed epoch when the same command is run again, in the same MLflow run (tag `resumed=true`).
