@@ -18,22 +18,33 @@ def _git(*args: str) -> str | None:
         return None
 
 
+# Generated evidence (reports/) is written by every run and never read by training, so changes
+# there do not make a run irreproducible: they are recorded separately (git_dirty_reports).
+OUTPUT_DIRS = ("reports",)
+
+
 def git_info() -> dict[str, str]:
     """Commit plus whether tracked files differ from it (a dirty run is not reproducible).
 
-    Without git (e.g. inside the pipeline Docker image, which has no ``.git``), fall back to the
-    ``GIT_COMMIT`` / ``GIT_DIRTY`` environment variables baked in at image build time.
+    ``git_dirty`` ignores generated reports (``OUTPUT_DIRS``): a run started right after another
+    run wrote its reports is still reproducible from the commit. ``git_dirty_reports`` says
+    whether reports differed. Without git (e.g. inside the pipeline Docker image, which has no
+    ``.git``), fall back to the ``GIT_COMMIT`` / ``GIT_DIRTY`` environment variables baked in at
+    image build time.
     """
     commit = _git("rev-parse", "--short", "HEAD")
-    status = _git("status", "--porcelain", "--untracked-files=no")
     if commit is None:
         return {
             "git_commit": os.environ.get("GIT_COMMIT") or "unknown",
             "git_dirty": os.environ.get("GIT_DIRTY") or "unknown",
         }
+    excludes = [f":(exclude){d}" for d in OUTPUT_DIRS]
+    code = _git("status", "--porcelain", "--untracked-files=no", "--", ".", *excludes)
+    outputs = _git("status", "--porcelain", "--untracked-files=no", "--", *OUTPUT_DIRS)
     return {
         "git_commit": commit,
-        "git_dirty": "unknown" if status is None else str(bool(status)).lower(),
+        "git_dirty": "unknown" if code is None else str(bool(code)).lower(),
+        "git_dirty_reports": "unknown" if outputs is None else str(bool(outputs)).lower(),
     }
 
 

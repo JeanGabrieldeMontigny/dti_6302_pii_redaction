@@ -28,7 +28,9 @@ exist on every machine.
   `data_version`. Any byte change, including formatting, creates a new data version, so they are
   excluded from `ruff format`. Don't reformat them; change them only deliberately.
 - **Evidence runs come from a clean commit.** Runs with uncommitted changes are tagged
-  `git_dirty=true` and `compare` marks them as not evidence. Trial runs overwrite
+  `git_dirty=true` and `compare` marks them as not evidence. Changes under `reports/` don't
+  count (they are outputs; tagged separately as `git_dirty_reports`). This rule was added after
+  E2's Mac run started one minute after E1 rewrote its reports and got tagged dirty. Trial runs overwrite
   `reports/experiments/<experiment>_*`: restore them with `git checkout reports/` afterwards.
 - `reports/` is committed evidence. `data/`, `artifacts/` (models, checkpoints), `mlflow.db` and
   `mlartifacts/` are local and never committed.

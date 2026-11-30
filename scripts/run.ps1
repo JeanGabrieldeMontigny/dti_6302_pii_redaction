@@ -49,7 +49,7 @@ function Invoke-Pipeline {
 function Get-GitLineage {
     $commit = (git rev-parse --short HEAD 2>$null)
     if (-not $commit) { $commit = "unknown" }
-    $status = (git status --porcelain --untracked-files=no 2>$null)
+    $status = (git status --porcelain --untracked-files=no -- . ':(exclude)reports' 2>$null)  # reports/ are outputs
     $dirty = if ($status) { "true" } else { "false" }
     return @{ Commit = $commit; Dirty = $dirty }
 }

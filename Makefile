@@ -105,7 +105,8 @@ monitor-simulate:  ## Simulated production week (normal, drift, latency) -> repo
 
 # --- Docker (all platforms; the only way to run Airflow on Windows) -------------------------------
 GIT_COMMIT := $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)
-GIT_DIRTY := $(shell test -z "$$(git status --porcelain --untracked-files=no 2>/dev/null)" && echo false || echo true)
+# Generated reports/ don't count as dirty (src/tracking.py: OUTPUT_DIRS).
+GIT_DIRTY := $(shell test -z "$$(git status --porcelain --untracked-files=no -- . ':(exclude)reports' 2>/dev/null)" && echo false || echo true)
 DOCKER_MOUNTS := -v "$(CURDIR)/data:/app/data" -v "$(CURDIR)/reports:/app/reports" \
 	-v "$(CURDIR)/artifacts:/app/artifacts"
 
