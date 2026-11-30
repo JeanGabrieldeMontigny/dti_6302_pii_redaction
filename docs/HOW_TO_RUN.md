@@ -108,6 +108,7 @@ YAML/TOML and private keys. If a hook fixed something, the commit stops: review 
 | `redact` | redact `TEXT` / `-Text` with a trained model (section 8) | ~5 s |
 | `web-setup` / `export-web` | install the web dependencies / export `MODEL` to TF.js and check parity with Keras and Python (section 8) | ~1–3 min |
 | `serve` | the web app with the exported `MODEL`, <http://localhost:8000> (section 8) | |
+| `latency` | browser p50/p95 latency of the exported `MODEL`, GPU and software WebGL → `reports/deployment/` (section 8) | ~2 min |
 | `monitor` / `monitor-simulate` | monitoring report over the web app's telemetry / over a simulated production week with an incident (section 8) | ~5 s / ~20 s |
 | `train-gpu` | `train` on an NVIDIA GPU in Docker (section 12) | E2: ~7.6 min/epoch (RTX 5090) vs ~11 on CPU |
 | `hooks` | install the git pre-commit hooks (section 2) | |
@@ -466,6 +467,16 @@ node web/scripts/browser_smoke.mjs http://127.0.0.1:8000 screenshot.png
 It loads the page, redacts and sends a sample, and checks that the telemetry was accepted and
 contains none of the prompt. `make test` runs the same check on a small model when Chromium is
 installed, and CI always does.
+
+### Browser latency: `latency`
+
+The operational success metric is the p95 time to redact a prompt in the browser (target 500 ms).
+`make latency MODEL=e2` (Windows: `scripts\run.cmd latency -Model e2`) times the web app's own
+redactor in headless Chromium on 200 validation prompts: once on the machine's **GPU** (WebGL on
+Metal/DirectX) and once on **software WebGL** (SwiftShader, a pessimistic low-end device).
+Output: `reports/deployment/latency_<model_version>.{md,json}`. Needs Chromium (see the browser
+smoke test above). The rare maximum is TF.js compiling shaders the first time a new batch shape
+appears.
 
 ### Monitoring: `monitor`, `monitor-simulate`
 

@@ -116,6 +116,9 @@ docker-build:  ## Build the pipeline image (records the git commit for MLflow li
 docker-train:  ## Train CONFIG inside the pipeline image (MLflow run stays in the container)
 	docker run --rm $(DOCKER_MOUNTS) pii-redaction python -m pipelines.cli train --config $(CONFIG)
 
+latency:  ## Browser p50/p95 latency of the exported MODEL (GPU + software WebGL) -> reports/deployment/
+	uv run python -m src.serving.latency $(if $(MODEL),--model $(MODEL))
+
 web-docker-up:  ## Web app in Docker on http://localhost:8000 with the exported MODEL (export-web first)
 	GIT_COMMIT=$(GIT_COMMIT) MODEL=$(MODEL) docker compose --profile web up -d --build web
 	@echo "Web app: http://localhost:8000   (logs: docker compose logs -f web)"

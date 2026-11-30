@@ -137,6 +137,10 @@ $Tasks = [ordered]@{
             Invoke-Native "docker" @("run", "--rm",
                 "-v", "$Root\data:/app/data", "-v", "$Root\reports:/app/reports", "-v", "$Root\artifacts:/app/artifacts",
                 "pii-redaction", "python", "-m", "pipelines.cli", "train", "--config", $Config) })
+    "latency"             = @("Browser p50/p95 latency of the exported -Model -> reports/deployment/", {
+            $latArgs = @("run", "python", "-m", "src.serving.latency")
+            if ($Model) { $latArgs += @("--model", $Model) }
+            Invoke-Native "uv" $latArgs })
     "web-docker-up"       = @("Web app in Docker on http://localhost:8000 with the exported -Model (export-web first)", {
             $git = Get-GitLineage
             $env:GIT_COMMIT = $git.Commit

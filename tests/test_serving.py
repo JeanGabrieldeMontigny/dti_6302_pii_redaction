@@ -236,3 +236,23 @@ def test_web_image_files_are_enough_without_packages(tmp_path):
     )
     assert proc.returncode == 0, proc.stderr
     assert proc.stdout.strip() == "e2-1234abcd"
+
+
+def test_latency_report_flags_the_target():
+    from src.serving.latency import render_markdown
+
+    setting = {"renderer": "r", "p50_ms": 10, "max_ms": 900, "load_and_warmup_ms": 50}
+    md = render_markdown(
+        {
+            "model_version": "e2-1",
+            "prompts": 200,
+            "chars_median": 765,
+            "machine": "Darwin arm64",
+            "settings": {
+                "gpu": setting | {"p95_ms": 20},
+                "software": setting | {"p95_ms": 590},
+            },
+        }
+    )
+    assert "| gpu | r | 10 | 20 | 900 | 50 | yes |" in md
+    assert "| software | r | 10 | 590 | 900 | 50 | no |" in md
