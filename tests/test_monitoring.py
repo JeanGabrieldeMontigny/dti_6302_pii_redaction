@@ -8,7 +8,12 @@ import pytest
 from src.features.vocab import CharVocab
 from src.monitoring.profile import js_distance, profile, redaction_stats
 from src.monitoring.report import build_report, evaluate, write_report
-from src.monitoring.simulate import build_reference, french_prompts, simulate_week
+from src.monitoring.simulate import (
+    build_reference,
+    deployed_decoding,
+    french_prompts,
+    simulate_week,
+)
 from src.monitoring.telemetry import validate_event
 
 LABELS = ["first_name", "email", "phone_number", "date"]
@@ -165,3 +170,18 @@ def test_simulated_week_is_schema_valid_and_spans_seven_days():
     assert cpu_share > 0.4  # the degradation day falls back to the CPU backend
     ref = build_reference(FakeTagger(), texts[:100], "fake-00000000")
     assert len(ref["docs"]) == 100 and ref["n_redactions"] == 100
+
+
+def test_simulation_decodes_like_the_deployed_bundle(tmp_path):
+    """The reference stored with a DECODE=best bundle uses the tuned settings, so the simulated
+    traffic must too (otherwise normal days alert as under-redaction)."""
+    import json
+    from types import SimpleNamespace
+
+    tagger = SimpleNamespace(threshold=0.5, word_snap=False)
+    assert deployed_decoding(tagger, tmp_path) == {"threshold": 0.5, "word_snap": False}
+    (tmp_path / "preprocessing.json").write_text(
+        json.dumps({"decode": {"threshold": 0.05, "word_snap": True, "source": "decode_sweep"}})
+    )
+    assert deployed_decoding(tagger, tmp_path) == {"threshold": 0.05, "word_snap": True}
+    assert tagger.threshold == 0.05 and tagger.word_snap is True

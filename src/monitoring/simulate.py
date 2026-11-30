@@ -147,6 +147,18 @@ def build_reference(tagger, texts: list[str], model_version: str) -> dict:
     return ref
 
 
+def deployed_decoding(tagger, web_model_dir: Path) -> dict:
+    """Decode like the deployed browser bundle: ``export-web DECODE=best`` ships tuned settings
+    that differ from the trained model's. The reference profile stored with the bundle was built
+    with them, so simulated traffic must be too, or every day looks like drift."""
+    path = web_model_dir / "preprocessing.json"
+    if path.exists():
+        decode = json.loads(path.read_text())["decode"]
+        tagger.threshold = float(decode["threshold"])
+        tagger.word_snap = bool(decode["word_snap"])
+    return {"threshold": tagger.threshold, "word_snap": tagger.word_snap}
+
+
 def main(argv: list[str] | None = None) -> None:
     import argparse
 
@@ -165,8 +177,10 @@ def main(argv: list[str] | None = None) -> None:
     model_dir = find_model_dir(artifacts / "models", args.model)
     tagger = KerasTagger.load(model_dir)
     version = model_dir.name
+    web_dir = artifacts / "web_models" / version
+    deployed_decoding(tagger, web_dir)
 
-    reference = load_reference(artifacts / "web_models" / version)
+    reference = load_reference(web_dir)
     if reference is None:
         print(f"No exported reference for {version}; computing it (run export-web to store it)")
         reference = build_reference(
