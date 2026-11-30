@@ -1,0 +1,33 @@
+{
+  "model_version": "e1_small_cnn_subset-dae482b4",
+  "prompts": 200,
+  "chars_median": 765,
+  "machine": "Darwin arm64",
+  "target_p95_ms": 500,
+  "settings": {
+    "gpu": {
+      "gpu_requested": true,
+      "backend": "webgl",
+      "renderer": "ANGLE (Apple, ANGLE Metal Renderer: Apple M6, Unspecified Version)",
+      "model_version": "e1_small_cnn_subset-dae482b4",
+      "prompts": 200,
+      "chars_median": 765,
+      "load_and_warmup_ms": 87,
+      "p50_ms": 5.4,
+      "p95_ms": 10.9,
+      "max_ms": 45.5
+    },
+    "software": {
+      "gpu_requested": false,
+      "backend": "webgl",
+      "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (LLVM 10.0.0) (0x0000C0DE)), SwiftShader driver)",
+      "model_version": "e1_small_cnn_subset-dae482b4",
+      "prompts": 200,
+      "chars_median": 765,
+      "load_and_warmup_ms": 4778,
+      "p50_ms": 32.7,
+      "p95_ms": 91,
+      "max_ms": 1288.9
+    }
+  }
+}
