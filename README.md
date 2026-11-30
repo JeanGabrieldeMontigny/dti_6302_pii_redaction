@@ -269,14 +269,16 @@ available as `scripts\run.cmd <target>` (e.g. `scripts\run.cmd train -Config <pa
 | `make train CONFIG=configs/experiments/<name>.yaml` | Train + evaluate one Keras tagger, save a versioned model |
 | `make experiments` | Train every config in `configs/experiments/` |
 | `make status` | Progress (epoch, step, ETA) of running or interrupted trainings |
-| `make compare [SPLIT=test]` | `reports/experiments/comparison.md`: every model side by side, overall and per label (`SPLIT=test`: `reports/evaluation/test/`) |
+| `make compare [SPLIT=test]` | `reports/experiments/comparison.md`: every model side by side, overall and per label; `reports/evaluation/<split>/comparison.md`: the selection table (evaluations + browser p95) |
 | `make decode-sweep CONFIG=...` | Recall/precision curve over decoding settings for the latest model of an experiment |
 | `make epoch-history CONFIG=...` | Loss per epoch (CSV + loss curve) of an experiment's reported run, from MLflow |
 | `make redact TEXT="..."` | Redact text with a trained model (`MODEL=e2`, `WORD_SNAP=1` optional) |
 | `make train-gpu CONFIG=...` | Train on an NVIDIA GPU in Docker (the GPU route on Windows) |
 | `make hooks` | Install the git pre-commit hooks (ruff, large-file and secret checks) |
 | `make evaluate MODEL=... [SPLIT=test] [DECODE=best]` | Final evaluation of a model or the regex baseline, with the unseen-value slice, as its own MLflow run |
-| `make web-setup` / `make export-web MODEL=...` | Install the web dependencies / export a model to TF.js and check parity with Keras |
+| `make promote MODEL=... DECODE=best` | Register the selected model in the MLflow registry as `pii-redactor@champion` |
+| `make web-setup` / `make export-web MODEL=... [DECODE=best]` | Install the web dependencies / export a model to TF.js (with the tuned operating point) and check parity with Keras |
+| `make latency MODEL=...` | Browser p50/p95 of the exported model (GPU and software WebGL) → `reports/deployment/` |
 | `make serve MODEL=...` | Web app on <http://localhost:8000>: in-browser redaction + telemetry collector |
 | `make web-docker-up MODEL=...` / `make web-docker-down` | The same web app in Docker (`docker/web.Dockerfile`; the exported model is mounted) |
 | `make monitor` / `make monitor-simulate MODEL=...` | Monitoring report over live telemetry / over a simulated week with a drift and a latency incident |
@@ -503,9 +505,9 @@ The model runs **in the user's browser** with TensorFlow.js; prompts never leave
 
 ```bash
 make web-setup                 # once: JavaScript dependencies (Node.js 20+)
-make export-web MODEL=e2       # TF.js bundle + parity checks
-make serve MODEL=e2            # http://localhost:8000
-make web-docker-up MODEL=e2    # or the same app in Docker (docker/web.Dockerfile)
+make export-web MODEL=e2 DECODE=best   # TF.js bundle with the selected operating point + parity checks
+make serve MODEL=e2                     # http://localhost:8000
+make web-docker-up MODEL=e2             # or the same app in Docker (docker/web.Dockerfile)
 ```
 
 The Docker image (`python:3.12-slim`, non-root, health check) contains the app, TF.js and the
@@ -516,7 +518,7 @@ resources are involved: the deployment is a static app plus a collector.
 
 | Component | What it does |
 | --- | --- |
-| `src/serving/export_tfjs.py` | Writes a TF.js layers model plus the unchanged `preprocessing.json` and `model_card.json` to `artifacts/web_models/<model_version>/`. Our own exporter: the `tensorflowjs` converter cannot be installed next to TF 2.21. Unsupported layers are rejected. |
+| `src/serving/export_tfjs.py` | Writes a TF.js layers model plus `preprocessing.json` (with `DECODE=best`, the decode sweep's operating point) and `model_card.json` to `artifacts/web_models/<model_version>/`. Our own exporter: the `tensorflowjs` converter cannot be installed next to TF 2.21. Unsupported layers are rejected. |
 | `web/src/redactor.js` | The browser path: code points → vocabulary ids → windows → TF.js → stitching → decoding → typed placeholders. A port of the Python code, with the same input contract (`INVALID_TYPE`, `EMPTY_INPUT`, `INPUT_TOO_LONG` over 20,000 characters) and response (`redacted_text`, `spans`, `offset_unit: codepoint`, `model_version`, `latency_ms`). |
 | `web/index.html`, `web/src/app.js` | The demo app: live highlighting, the redacted prompt the provider would receive, threshold and whole-word controls, sample prompts (including a French-Canadian drift example). |
 | `src/serving/server.py` | Standard-library server: the app, TF.js, the model bundle, `GET /api/health`, and `POST /api/telemetry`. Serves only known files. |
@@ -525,7 +527,7 @@ resources are involved: the deployment is a static app plus a collector.
 **Training-serving consistency** is tested, not assumed: `export-web` and CI check that (1) TF.js
 reproduces Keras' per-character probabilities (max difference ~1e-6) and (2) the browser redactor
 returns exactly the same spans and redacted text as the Python redactor on Unicode edge cases and
-validation documents (44/44 identical for E2a). A headless-Chromium test loads the served app,
+validation documents (44/44 identical for the selected E2 with its tuned decoding). A headless-Chromium test loads the served app,
 redacts and sends a prompt, and checks the telemetry contains none of it.
 
 ## Monitoring
@@ -573,6 +575,7 @@ CI (`.github/workflows/ci.yml`):
 | Schema / thresholds | `src/data/schema.py` and `configs/default.yaml`, versioned in Git |
 | Experiments | MLflow runs tagged with `data_version`, `git_commit` and `git_dirty`; summaries in `reports/baseline/` and `reports/experiments/` |
 | Models | `model_version` = `<experiment>-<run id prefix>`; `artifacts/models/<model_version>/` holds the model, `preprocessing.json` (with `vocab_sha256`) and `model_card.json` |
+| Deployed model | MLflow registry `pii-redactor@champion` (`make promote`), recorded in `reports/registry/champion.json` with its decoding settings |
 | Code / environment | Git + `uv.lock` |
 
 ## Limitations & known issues

@@ -60,7 +60,8 @@ exist on every machine.
   `model_version` = `<experiment>-<first 8 chars of the MLflow run id>`.
 - **Pipeline** (`pipelines/steps.py`): ingest → validate_raw → preprocess → validate_processed
   → evaluate_baseline + train.
-  - Steps run on request: `decode_sweep`, `epoch_history`, `compare`, `evaluate`.
+  - Steps run on request: `decode_sweep`, `epoch_history`, `compare`, `evaluate`, `promote`
+    (MLflow registry `pii-redactor@champion`; refuses non-evidence).
   - `evaluate` (`make evaluate MODEL=... SPLIT=... DECODE=best`) logs a separate MLflow run per
     evaluation and writes `reports/evaluation/`. It adds the unseen-value slice: recall on
     values that never occur in train. The raw seen/unseen recalls are confounded by label mix,
@@ -72,8 +73,10 @@ exist on every machine.
 - **Pause/resume:** an interrupted `train` resumes from its last completed epoch, in the same
   MLflow run.
 - **Progress:** `make status` shows the epoch and ETA of a running training.
-- **Browser export:** `make export-web MODEL=...` (`src/serving/export_tfjs.py`, our own
-  exporter: the `tensorflowjs` pip package conflicts with TF 2.21). It writes a TF.js layers
+- **Browser export:** `make export-web MODEL=... DECODE=best` (`src/serving/export_tfjs.py`, our
+  own exporter: the `tensorflowjs` pip package conflicts with TF 2.21). `DECODE=best` puts the
+  decode sweep's operating point into the bundle's `preprocessing.json`. The parity fixtures
+  and the monitoring reference use it, and so does `monitor-simulate`. It writes a TF.js layers
   model to `artifacts/web_models/<model_version>/`, then `web/scripts/parity.mjs` checks that
   TF.js reproduces Keras' probabilities. Passes for both architectures (max diff ~1e-6). The
   pure-JS CPU backend takes ~0.45 s per 512-character window for the dilated CNN, so the
@@ -86,6 +89,8 @@ exist on every machine.
 - **Monitoring:** `src/monitoring/` (`telemetry.py` schema, `profile.py` signals,
   `report.py` alerts + actions, `simulate.py` simulated week). Prediction-signal limits are
   bootstrapped from the reference's per-document counts (fixed limits fired on normal days).
+  An alert needs a change that is both material (config limit) and beyond the bootstrap null,
+  so each limit is the more lenient of the two (min for the lower spans limit).
   UNK rate barely moves for French (accents are in the vocabulary): it catches new scripts, not
   new Latin-alphabet languages.
 - **Architecture diagram:** Mermaid source in README (Architecture). `reports/figures/architecture.png`
@@ -101,37 +106,44 @@ exist on every machine.
   - GPU training (`train-gpu`, NVIDIA only, Windows/Linux) is ~1.5× faster than CPU for E2.
     Speeding it up further is not investigated.
 
-## Status (end of November 2026, branch `cp3-keras-baseline`)
+## Status (30 November 2026, branch `cp3-keras-baseline`)
 
-Validation results (detection recall is the primary metric; char precision measures
-over-redaction):
+The Mac mini (M6) is the machine of record: every reported run was trained there from a clean
+commit, on data version `658e29cded93`. Results differ slightly across OS and hardware
+(floating-point kernels), so compare runs trained on the same machine.
 
-| Run | Recall | Char precision | Macro-F1 | Notes |
+**Selected model: E2 with tuned decoding**, `e2_dilated_cnn-c248229c`, threshold 0.05 + word
+snap. It is registered as `pii-redactor@champion` (`make promote`,
+`reports/registry/champion.json`) and exported with `make export-web DECODE=best`. Rationale:
+README → Model selection. Selection table: `reports/evaluation/validation/comparison.md`.
+
+| Run | Validation recall | Char precision | Unseen recall (adj.) | Browser p95 GPU / software |
 | --- | --- | --- | --- | --- |
-| E0 regex | 0.329 | 0.993 | 0.378 | beats E2 only on ipv4 |
-| E1 small CNN, 10% data, 3 epochs | 0.545 | 0.945 | 0.584 | ~30 s on CPU |
-| E2 dilated CNN, full data | 0.949 | 0.985 | 0.981 | 2 h on CPU, 10 epochs, best epoch 8 |
+| E0 regex | 0.329 | 0.993 | 0.313 | - |
+| E1 small CNN, 10% data (tuned) | 0.780 | 0.874 | 0.748 | - |
+| E2 dilated CNN (t=0.5) | 0.953 | 0.981 | 0.885 | 17 / 181 ms |
+| **E2 tuned (selected)** | **0.985** | **0.867** | **0.937** | 17 / 181 ms |
+| E3 + BiGRU (tuned) | 0.985 | 0.883 | 0.934 | 380 / 1,021 ms (rejected) |
+| E4 recall-weighted loss (tuned) | 0.985 | 0.859 | 0.937 | ≈ E2 (same PR curve) |
 
-- **E2 weak labels:** occupation (0.41) and age (0.77).
-- **Decoding sweep:** E2's best setting is threshold 0.1 with word snap: recall 0.981 at
-  precision 0.916. That threshold is the edge of the swept grid.
-- **French-Canadian prompts:** E2 redacts the SIN and the postal code, but labels "Bonjour" as a
-  last name and the postal code as a licence plate. This is a good drift example for the demo.
-- Results differ slightly across OS and hardware (floating-point kernels). Compare runs trained on
-  the same machine.
+- **Test split** (used once, after selection): E2 tuned 0.979 recall / 0.856 precision, unseen
+  (adj.) 0.906. Regex 0.315 / 0.991.
+- **Reproducibility:** retraining E2 from the same commit on the same Mac reproduced every metric
+  exactly (as E1 did).
+- **Weak labels:** occupation (0.85 validation, 0.83 test), age, education level, company
+  name.
+- **French-Canadian prompts:** good drift example for the demo (E2 labels "Bonjour" as a last
+  name). In the simulated week, they fire label_drift and over_redaction.
+- **Monitoring evidence** for the selected model is in `reports/monitoring/` (simulated week:
+  normal days quiet, drift days and the latency day alert).
+- Latency must be measured on an idle machine: running trainings inflated E2's software p95
+  from 181 to 590 ms.
 
-Not done yet, roughly in plan order:
+Not done yet:
 
-- E3: E2 + BiGRU (`configs/experiments/e3_dilated_bigru.yaml`, arch `dilated_birnn`). The
-  export was checked first: TF.js only implements `GRU(reset_after=False)`, so the architecture
-  builds that (no cuDNN on NVIDIA). BiGRU and BiLSTM both pass parity. Training is still to do.
-- E4: recall-weighted loss + tuned threshold.
-- Model selection and registry alias.
-- Test-split evaluation.
-- Monitoring evidence for the selected model: `make export-web MODEL=<final>` (stores the
-  reference profile), then `make monitor-simulate MODEL=<final>` from a clean commit, commit
-  `reports/monitoring/`.
-- CI additions.
+- Demo screenshot / script rehearsal.
+- Web Docker image still to try on Windows.
+- Contribution statement and AI-assisted development acknowledgement (the authors).
 
 ## Machines
 

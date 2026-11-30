@@ -103,10 +103,11 @@ YAML/TOML and private keys. If a hook fixed something, the commit stops: review 
 | `status` | epoch, step, losses and ETA of running (or interrupted) trainings (section 6) | instant |
 | `decode-sweep` | recall/precision curve for the latest model of `CONFIG` (section 6) | ~1–3 min |
 | `epoch-history` | loss per epoch + loss curve of `CONFIG`'s reported run, from MLflow (section 6) | ~5 s |
-| `compare` | `reports/experiments/comparison.md`: every model side by side (section 7). `SPLIT=test`: final evaluations | instant |
+| `compare` | `reports/experiments/comparison.md`: every model side by side, plus the selection table `reports/evaluation/<split>/comparison.md` (section 7) | instant |
 | `evaluate` | evaluate `MODEL` on `SPLIT`, with the unseen-value slice, as its own MLflow run (section 7) | E2 on validation: ~1 min |
+| `promote` | register `MODEL` (with `DECODE`) in the MLflow registry as `pii-redactor@champion` (section 7) | ~5 s |
 | `redact` | redact `TEXT` / `-Text` with a trained model (section 8) | ~5 s |
-| `web-setup` / `export-web` | install the web dependencies / export `MODEL` to TF.js and check parity with Keras and Python (section 8) | ~1–3 min |
+| `web-setup` / `export-web` | install the web dependencies / export `MODEL` to TF.js (`DECODE=best`: tuned decoding) and check parity with Keras and Python (section 8) | ~1–3 min |
 | `serve` | the web app with the exported `MODEL`, <http://localhost:8000> (section 8) | |
 | `latency` | browser p50/p95 latency of the exported `MODEL`, GPU and software WebGL → `reports/deployment/` (section 8) | ~2 min |
 | `monitor` / `monitor-simulate` | monitoring report over the web app's telemetry / over a simulated production week with an incident (section 8) | ~5 s / ~20 s |
@@ -301,7 +302,10 @@ make compare                   # Windows: scripts\run.cmd compare
 ```
 
 This writes `reports/experiments/comparison.md` (and `.csv`), built from the committed report files.
-It works the same whether a model was trained locally, in Airflow or on the GPU.
+It works the same whether a model was trained locally, in Airflow or on the GPU. Once models have
+been through `evaluate`, it also writes the **selection table**
+`reports/evaluation/<split>/comparison.md`: the evaluations (configured and tuned decoding, the
+unseen-value slice) with each model's browser p95 from `make latency`.
 
 - **Overall table:** one row per model (regex baseline + each experiment's latest run) with
   recall, precision, macro-F1, speed, parameters, size, training time, epochs, hardware, the best
@@ -335,6 +339,20 @@ make compare SPLIT=test                                # reports/evaluation/test
   `_best_decode` with `DECODE=best`).
 - **Test is used once:** run it only for the selected model and the baseline, after model
   selection on validation is final.
+- The evaluation records the model's training lineage (`train_git_commit`, `train_git_dirty`):
+  a clean evaluation of a model trained from uncommitted code is not evidence.
+
+### Registering the selected model: `promote`
+
+```bash
+make promote MODEL=e2_dilated_cnn-c248229c DECODE=best   # Windows: scripts\run.cmd promote -Model ... -Decode best
+```
+
+Registers the model in the MLflow Model Registry as `pii-redactor` and points the `champion`
+alias at it, with the deployed decoding settings, validation metrics and browser p95 as version
+tags. It refuses models trained from uncommitted code or other data, and models without a
+validation evaluation of that decoding. `reports/registry/champion.json` is the committed record.
+In the MLflow UI: **Models → pii-redactor**.
 
 ### MLflow UI: `mlflow`
 
@@ -417,11 +435,14 @@ The browser runs the model with TensorFlow.js. Once per clone, install Node.js 2
 
 ```bash
 make web-setup                 # Windows: scripts\run.cmd web-setup   (npm ci in web/)
-make export-web MODEL=e2       # Windows: scripts\run.cmd export-web -Model e2
+make export-web MODEL=e2 DECODE=best   # Windows: scripts\run.cmd export-web -Model e2 -Decode best
 ```
 
 `export-web` writes `artifacts/web_models/<model_version>/`: `model.json` + `group1-shard1of1.bin`
-(the TF.js layers model), plus the unchanged `preprocessing.json` and `model_card.json`. It then
+(the TF.js layers model), plus `preprocessing.json` and `model_card.json`. With `DECODE=best`,
+the bundle's `preprocessing.json` carries the decode sweep's recommended threshold and word snap
+(`"source": "decode_sweep"`): the deployed operating point. The parity fixtures and the monitoring
+reference profile use the same settings. Without it, `preprocessing.json` is copied unchanged. It then
 runs the **parity check** (`web/scripts/parity.mjs`): TF.js must reproduce Keras' per-character
 probabilities on sample windows (tolerance 1e-4, no change of top tag). Expected:
 `"pass": true` with `max_abs_diff` around 1e-6.
@@ -707,7 +728,7 @@ of apparent idling, plus a warning saying it "could take 30 minutes"). The resul
 | Path | Content | In Git? |
 | --- | --- | --- |
 | `data/raw/`, `data/processed/` | dataset + clean splits | no (reproduce with `data`) |
-| `reports/validation/`, `reports/baseline/`, `reports/experiments/`, `reports/evaluation/` | evidence for the report | **yes** |
+| `reports/validation/`, `reports/baseline/`, `reports/experiments/`, `reports/evaluation/`, `reports/deployment/`, `reports/monitoring/`, `reports/registry/` | evidence for the report | **yes** |
 | `artifacts/models/<model_version>/` | trained models | no (also in MLflow) |
 | `artifacts/web_models/<model_version>/` | TF.js exports (`export-web`) | no (re-export any time) |
 | `web/node_modules/` | JavaScript dependencies (`web-setup`) | no |
