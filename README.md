@@ -277,6 +277,7 @@ available as `scripts\run.cmd <target>` (e.g. `scripts\run.cmd train -Config <pa
 | `make hooks` | Install the git pre-commit hooks (ruff, large-file and secret checks) |
 | `make evaluate MODEL=... [SPLIT=test] [DECODE=best]` | Final evaluation of a model or the regex baseline, with the unseen-value slice, as its own MLflow run |
 | `make promote MODEL=... DECODE=best` | Register the selected model in the MLflow registry as `pii-redactor@champion` |
+| `make fetch-model` | Download the selected model (trained + browser bundle) from its GitHub Release into `artifacts/` |
 | `make web-setup` / `make export-web MODEL=... [DECODE=best]` | Install the web dependencies / export a model to TF.js (with the tuned operating point) and check parity with Keras |
 | `make latency MODEL=...` | Browser p50/p95 of the exported model (GPU and software WebGL) → `reports/deployment/` |
 | `make serve MODEL=...` | Web app on <http://localhost:8000>: in-browser redaction + telemetry collector |
@@ -575,7 +576,7 @@ CI (`.github/workflows/ci.yml`):
 | Schema / thresholds | `src/data/schema.py` and `configs/default.yaml`, versioned in Git |
 | Experiments | MLflow runs tagged with `data_version`, `git_commit` and `git_dirty`; summaries in `reports/baseline/` and `reports/experiments/` |
 | Models | `model_version` = `<experiment>-<run id prefix>`; `artifacts/models/<model_version>/` holds the model, `preprocessing.json` (with `vocab_sha256`) and `model_card.json` |
-| Deployed model | MLflow registry `pii-redactor@champion` (`make promote`), recorded in `reports/registry/champion.json` with its decoding settings |
+| Deployed model | MLflow registry `pii-redactor@champion` (`make promote`), recorded in `reports/registry/champion.json` with its decoding settings; files published as GitHub Release `model-<model_version>` (`make fetch-model`, SHA-256 in `reports/registry/release.json`) |
 | Code / environment | Git + `uv.lock` |
 
 ## Limitations & known issues

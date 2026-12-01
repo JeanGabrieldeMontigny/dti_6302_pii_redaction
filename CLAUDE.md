@@ -33,7 +33,8 @@ exist on every machine.
   E2's Mac run started one minute after E1 rewrote its reports and got tagged dirty. Trial runs overwrite
   `reports/experiments/<experiment>_*`: restore them with `git checkout reports/` afterwards.
 - `reports/` is committed evidence. `data/`, `artifacts/` (models, checkpoints), `mlflow.db` and
-  `mlartifacts/` are local and never committed.
+  `mlartifacts/` are local and never committed. The selected model is shared as a GitHub
+  Release (`src/serving/model_release.py`, `make fetch-model`), not in Git.
 - CI: pull requests run lint + `make test-fast` (`pytest -m "not web"`). Merges to main also
   run the `web` tests (Node/TF.js parity, Chromium) with `REQUIRE_WEB_TESTS=1`, and build and
   smoke-test the web Docker image. New tests needing Node.js or a browser use
@@ -151,6 +152,7 @@ The team develops on Windows (Git Bash / PowerShell; `scripts\run.cmd <task>` mi
 `make` target) and macOS (`make`). On a new machine:
 
 - Run `make setup` then `make data`.
-- Copy `artifacts/models/` for the reported models, or retrain.
+- `make fetch-model` downloads the selected model (trained + browser bundle) from its GitHub
+  Release (`reports/registry/release.json`). Copy other models' folders, or retrain.
 
 See "Moving to another computer" in `docs/HOW_TO_RUN.md`.

@@ -100,6 +100,8 @@ $Tasks = [ordered]@{
             if ($Split) { $evalArgs += @("--split", $Split) }
             if ($Decode) { $evalArgs += @("--decode", $Decode) }
             Invoke-Pipeline $evalArgs })
+    "fetch-model"         = @("Download the released model (reports/registry/release.json) into artifacts/", {
+            Invoke-Native "uv" @("run", "python", "-m", "src.serving.model_release", "fetch") })
     "promote"             = @("Register -Model in the MLflow registry as pii-redactor@champion (-Decode best: tuned decoding)", {
             $promoteArgs = @("promote")
             if ($Model) { $promoteArgs += @("--model", $Model) }

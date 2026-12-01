@@ -11,7 +11,7 @@ DAG_ID := pii_redaction_pipeline
 
 .PHONY: help setup lint format test data validate baseline pipeline airflow airflow-run mlflow \
 	train experiments evaluate serve monitor clean docker-build docker-train status decode-sweep \
-	epoch-history compare promote redact hooks train-gpu \
+	epoch-history compare promote fetch-model redact hooks train-gpu \
 	airflow-docker-up airflow-docker-run airflow-docker-logs airflow-docker-down
 
 help:  ## List available targets
@@ -93,6 +93,9 @@ experiments:  ## Train every experiment config in configs/experiments/ (one MLfl
 
 evaluate:  ## Evaluate MODEL (regex_baseline | version | experiment) on SPLIT (validation|test), DECODE=best optional
 	$(RUN) evaluate $(if $(MODEL),--model $(MODEL)) $(if $(SPLIT),--split $(SPLIT)) $(if $(DECODE),--decode $(DECODE))
+
+fetch-model:  ## Download the released model (reports/registry/release.json) into artifacts/
+	uv run python -m src.serving.model_release fetch
 
 promote:  ## Register MODEL in the MLflow registry as pii-redactor@champion (DECODE=best: tuned decoding)
 	$(RUN) promote $(if $(MODEL),--model $(MODEL)) $(if $(DECODE),--decode $(DECODE))

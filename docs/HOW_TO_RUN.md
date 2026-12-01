@@ -746,12 +746,38 @@ in the "no" rows above stays on the old machine. What to do about each:
 | Not in the clone | What to do |
 | --- | --- |
 | `data/` | `make data`. The dataset revision is pinned, so you get the same `data_version` (`658e29cded93`); `make validate` confirms it |
-| `artifacts/models/` | Copy the folders of the reported models (`<experiment>-<first 8 chars of run_id>` in each summary JSON) to get `redact` and `decode-sweep` without retraining. Or retrain |
+| `artifacts/models/`, `artifacts/web_models/` | **The selected model:** `make fetch-model` (Windows: `scripts\run.cmd fetch-model`) downloads it from its GitHub Release and checks its SHA-256 (see below). Other models: copy their folders (`<experiment>-<first 8 chars of run_id>`), or retrain |
 | `mlflow.db`, `mlartifacts/` | Leave them. The committed reports (including epoch history) are the snapshot. The database stores absolute paths to its artifacts, so it doesn't move cleanly. The new machine starts its own run history |
 | `docs/IMPLEMENTATION_PLAN.md` | Gitignored: copy it by hand if you want it there |
 
 Results differ slightly between platforms (section 13). Retrain the runs you compare on one
 machine: E1 takes seconds, so retrain it there before comparing it to new experiments.
+
+### The selected model as a GitHub Release: `fetch-model`
+
+Models are never committed (size, and every version would stay in Git history). The selected
+model is published as a **GitHub Release** instead: tag `model-<model_version>`, one zip with
+`models/<model_version>/` (trained model, for `redact`, `evaluate`, `export-web`) and
+`web_models/<model_version>/` (the browser bundle with the tuned decoding, parity fixtures and
+monitoring reference, ready for `serve`, `web-docker-up` and `azure-deploy`).
+
+```bash
+make fetch-model               # Windows: scripts\run.cmd fetch-model
+make serve MODEL=e2_dilated_cnn-c248229c
+```
+
+`reports/registry/release.json` (committed) names the release, its URL and the zip's SHA-256.
+The download is checked against it and unpacked only into those two folders. The repository is
+public, so no GitHub login is needed.
+
+To publish a newly selected model (after `make promote`):
+
+```bash
+uv run python -m src.serving.model_release pack --model <model_version>   # zip + release.json
+gh release create model-<model_version> artifacts/releases/<model_version>.zip --target <branch> \
+  --title "Model <model_version>" --notes "..."
+git add reports/registry/release.json && git commit -m "Release <model_version>"
+```
 
 ---
 

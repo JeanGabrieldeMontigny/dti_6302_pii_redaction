@@ -1,0 +1,12 @@
+{
+  "model_version": "e2_dilated_cnn-c248229c",
+  "tag": "model-e2_dilated_cnn-c248229c",
+  "asset": "e2_dilated_cnn-c248229c.zip",
+  "url": "https://github.com/JeanGabrieldeMontigny/dti_6302_pii_redaction/releases/download/model-e2_dilated_cnn-c248229c/e2_dilated_cnn-c248229c.zip",
+  "sha256": "41b294450837a5b5fdafd435c405a3bdaba423de89000be40584d15934fed540",
+  "bytes": 6912815,
+  "contents": [
+    "models/e2_dilated_cnn-c248229c/",
+    "web_models/e2_dilated_cnn-c248229c/"
+  ]
+}
