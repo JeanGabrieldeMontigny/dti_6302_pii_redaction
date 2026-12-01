@@ -241,8 +241,22 @@ def deploy(a) -> None:
     )
     az.secrets.append(storage_key)
 
+    # ConsumptionOnly: the classic serverless environment. Without a mode, new environments
+    # can be "Express", which cannot mount storage (the telemetry share).
     if not az.exists("containerapp", "env", "show", "-n", a.environment, "-g", g):
-        az.run("containerapp", "env", "create", "-n", a.environment, "-g", g, "-l", loc)
+        az.run(
+            "containerapp", "env", "create", "-n", a.environment, "-g", g, "-l", loc,
+            "--environment-mode", "ConsumptionOnly",
+        )  # fmt: skip
+    elif az.run(
+        "containerapp", "env", "show", "-n", a.environment, "-g", g,
+        query="properties.environmentMode",
+    ) == "Express":  # fmt: skip
+        sys.exit(
+            f"environment {a.environment} is an Express environment, which cannot mount the "
+            f"telemetry share: delete it (az containerapp env delete -n {a.environment} -g {g}) "
+            "and deploy again"
+        )
     az.run(
         "containerapp", "env", "storage", "set", "-n", a.environment, "-g", g,
         "--storage-name", "telemetry", "--azure-file-account-name", n["storage"],
