@@ -101,7 +101,8 @@ exist on every machine.
   from `.env` and re-streams SSE. Mobile-first layout (phone latency tests: `HOST=0.0.0.0`).
   LLM picker: server allowlist `OPENROUTER_MODELS` (browser may only choose from it).
   Reasoning is off by default (`reasoning.enabled=false`); models where it is mandatory
-  (gpt-oss: HTTP 400) are remembered and sent `effort: low`.
+  (gpt-oss: HTTP 400) are remembered and sent `effort: low`. `OPENROUTER_REASONING_ON` exempts
+  models: Nemotron free invents placeholders without reasoning, so it keeps it.
 - **Azure** (`scripts/azure_deploy.py`, `make azure-deploy`): Container Apps, open access with
   per-client rate limits (`src/serving/limits.py`; behind Azure's proxy the client is the last
   `X-Forwarded-For` entry), model baked into the image (`deploy` target), telemetry on an Azure

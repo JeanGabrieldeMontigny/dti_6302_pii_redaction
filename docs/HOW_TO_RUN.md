@@ -523,6 +523,9 @@ make serve MODEL=e2            # → http://localhost:8000/chat
 - **Reasoning off** (`OPENROUTER_REASONING`, default `off`): every request asks the model not to
   think first, which cut Nemotron's first token from 6.6 s to 2.6 s. Models that must reason
   (gpt-oss) refuse; the server then remembers them and asks for low effort instead.
+  `OPENROUTER_REASONING_ON` lists models that keep reasoning anyway: Nemotron free without it
+  invented placeholders (`[CURRENT_MONTH]`) and sometimes dropped the real ones, so it keeps
+  thinking (~6 s to first token).
 - `OPENROUTER_MODEL` sets a single model instead of a list (default `openrouter/free`, which
   routes to a currently available free model). `OPENROUTER_PROVIDER` pins provider endpoints (e.g.
   `OPENROUTER_MODEL=qwen/qwen3.8-27b` + `OPENROUTER_PROVIDER=cerebras/fp16`, sent as

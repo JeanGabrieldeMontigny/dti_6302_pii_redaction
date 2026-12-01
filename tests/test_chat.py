@@ -405,6 +405,12 @@ def test_reasoning_is_off_unless_mandatory(monkeypatch):
     assert "reasoning" not in llm.build_payload(on, REDACTED)
     with pytest.raises(ValueError, match="OPENROUTER_REASONING"):
         llm.ChatConfig.from_env({"OPENROUTER_API_KEY": "k", "OPENROUTER_REASONING": "max"})
+    exempt = llm.ChatConfig.from_env(
+        {"OPENROUTER_API_KEY": "k", "OPENROUTER_REASONING_ON": "thinker, other"}
+    )
+    assert exempt.reasoning_on == ("thinker", "other")
+    assert "reasoning" not in llm.build_payload(exempt, REDACTED, "thinker")
+    assert llm.build_payload(exempt, REDACTED, "hybrid")["reasoning"] == {"enabled": False}
     monkeypatch.setattr(llm, "REASONING_MANDATORY", {"gpt-oss"})
     assert llm.build_payload(cfg, REDACTED, "gpt-oss")["reasoning"] == {"effort": "low"}
 

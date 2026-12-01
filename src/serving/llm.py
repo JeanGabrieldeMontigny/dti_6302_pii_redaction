@@ -26,6 +26,8 @@ Configuration (environment, or a ``.env`` file at the repository root):
                           thinking first (Nemotron's first token: 6.6 s -> 2.6 s). Models whose
                           reasoning is mandatory (gpt-oss) refuse that; they are remembered and
                           sent ``effort: low`` instead. ``on`` leaves each model's default.
+- ``OPENROUTER_REASONING_ON`` optional: comma-separated models that keep their reasoning when it
+                          is off for the rest (Nemotron free invents placeholders without it)
 - ``OPENROUTER_URL``      default the OpenRouter chat completions endpoint (tests override it)
 
 Standard library only, like the rest of the serving path (docker/web.Dockerfile).
@@ -93,6 +95,7 @@ class ChatConfig:
     allow_fallbacks: bool | None = None  # None: OpenRouter's default (true)
     models: tuple[str, ...] = ()  # the models the user may pick; empty: just `model`
     reasoning_off: bool = True
+    reasoning_on: tuple[str, ...] = ()  # models exempt from reasoning_off
 
     @property
     def choices(self) -> tuple[str, ...]:
@@ -122,6 +125,9 @@ class ChatConfig:
             model=models[0] if models else env.get("OPENROUTER_MODEL", "").strip() or DEFAULT_MODEL,
             models=models,
             reasoning_off=reasoning == "off",
+            reasoning_on=tuple(
+                m.strip() for m in env.get("OPENROUTER_REASONING_ON", "").split(",") if m.strip()
+            ),
             url=env.get("OPENROUTER_URL", "").strip() or OPENROUTER_URL,
             providers=tuple(
                 p.strip() for p in env.get("OPENROUTER_PROVIDER", "").split(",") if p.strip()
@@ -193,7 +199,7 @@ def build_payload(
         "messages": [{"role": "system", "content": SYSTEM_PROMPT}, *messages],
         "stream": True,
     }
-    if cfg.reasoning_off:
+    if cfg.reasoning_off and model not in cfg.reasoning_on:
         mandatory = model in REASONING_MANDATORY
         payload["reasoning"] = {"effort": "low"} if mandatory else {"enabled": False}
     provider = {}
@@ -234,6 +240,7 @@ def open_stream(
             if (
                 exc.code == 400
                 and cfg.reasoning_off
+                and model not in cfg.reasoning_on
                 and model not in REASONING_MANDATORY
                 and "reasoning is mandatory" in detail.lower()
             ):  # this model always reasons: ask for as little as possible, from now on
