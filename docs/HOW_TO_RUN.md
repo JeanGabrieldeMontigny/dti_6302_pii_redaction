@@ -716,6 +716,46 @@ smoke test passes against the container
 > the CLI in `/usr/local/bin`) or add
 > `/Applications/Docker.app/Contents/Resources/bin` to `PATH`.
 
+### Deploy to Azure: `azure-deploy`, `azure-telemetry`
+
+The web app (redaction demo and chat demo) runs on **Azure Container Apps**. One-time setup:
+`brew install azure-cli` (Windows: `winget install Microsoft.AzureCLI`), `az login`,
+`az extension add -n containerapp`.
+
+```bash
+make export-web MODEL=e2 DECODE=best                 # the bundle to deploy
+uv run python scripts/azure_deploy.py deploy --model e2 --dry-run   # review the az commands
+make azure-deploy MODEL=e2                           # MIN_REPLICAS=1 on demo day (no cold start)
+make azure-telemetry && make monitor TELEMETRY=artifacts/telemetry/azure/events.jsonl
+```
+
+`scripts/azure_deploy.py` is idempotent; each deploy is a new revision:
+
+- **Image:** built in Azure Container Registry from the `deploy` target of
+  `docker/web.Dockerfile`, with the model **baked in** (only the four bundle files the server
+  serves). Tag `<commit>-<model_version>`, so a rollback is the previous revision. It refuses
+  uncommitted changes.
+- **Secrets:** the OpenRouter key comes from `.env` (or the environment) and is stored as a
+  Container Apps secret. It is never in the image: `.env` is excluded from the build context.
+  `OPENROUTER_MODEL`/`PROVIDER`/`ALLOW_FALLBACKS` and the rate-limit variables are passed
+  through.
+- **Telemetry:** an Azure Files share mounted at `/telemetry`, so events survive restarts and
+  redeploys. The file rotates at 50 MB, keeping 5 old files (`PII_TELEMETRY_MAX_MB`,
+  `PII_TELEMETRY_BACKUPS`). At most **one replica**: the file has a single writer.
+- **Ingress:** HTTPS only, port 8000, liveness/readiness probes on `/api/health`.
+- **Open access, rate limited** (`src/serving/limits.py`): per client, 10 chat messages and 60
+  telemetry events a minute; 60 chat messages a minute in total; 4 replies streaming at once
+  (`PII_CHAT_PER_MINUTE`, `PII_CHAT_GLOBAL_PER_MINUTE`, `PII_CHAT_CONCURRENCY`,
+  `PII_TELEMETRY_PER_MINUTE`). Over the limit, the chat shows "Slow down". The client address
+  comes from the last `X-Forwarded-For` entry, the one Azure's proxy adds
+  (`PII_TRUSTED_PROXIES=1`; locally 0, the socket address). The OpenRouter key also has a
+  spending limit.
+
+Resources (in `pii-redaction-rg`, Canada Central): the registry and storage account (names
+derived from the subscription), the Container Apps environment, a managed identity that pulls
+from the registry, and the app `pii-redaction-web`. Delete everything with
+`az group delete -n pii-redaction-rg`.
+
 ## 12. GPU training: `train-gpu`
 
 Trains on an NVIDIA GPU, with the same code, configs and outputs as `train`:

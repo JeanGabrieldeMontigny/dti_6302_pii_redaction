@@ -197,6 +197,8 @@ def test_web_image_files_are_enough_without_packages(tmp_path):
         parts = line.split()
         if not parts or parts[0] != "COPY" or any(p.startswith("--") for p in parts):
             continue
+        if any("$" in p for p in parts):  # the `deploy` stage's model files (build args)
+            continue
         *sources, dest = parts[1:]
         for src in sources:
             target = app / dest / (Path(src).name if dest.endswith("/") else "")

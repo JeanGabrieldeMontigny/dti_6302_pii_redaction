@@ -59,6 +59,7 @@ services:
     build:
       context: .
       dockerfile: docker/web.Dockerfile
+      target: web                           # the `deploy` target bakes a model in (Azure)
       args:
         GIT_COMMIT: ${GIT_COMMIT:-unknown}
     image: pii-redaction-web

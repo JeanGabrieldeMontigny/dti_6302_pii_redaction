@@ -99,7 +99,10 @@ exist on every machine.
   placeholders (`[LAST_NAME_1]`) via `web/src/vault.js`, mapping kept only in the page; the
   server's `/api/chat` (`src/serving/llm.py`, stdlib) adds the system prompt + OpenRouter key
   from `.env` and re-streams SSE. Mobile-first layout (phone latency tests: `HOST=0.0.0.0`).
-  Azure deployment is the later goal.
+- **Azure** (`scripts/azure_deploy.py`, `make azure-deploy`): Container Apps, open access with
+  per-client rate limits (`src/serving/limits.py`; behind Azure's proxy the client is the last
+  `X-Forwarded-For` entry), model baked into the image (`deploy` target), telemetry on an Azure
+  Files share with rotation, max one replica (single telemetry writer). Not deployed yet.
 - **Web app in Docker:** `docker/web.Dockerfile` (compose service `web`, profile `web`;
   `make web-docker-up MODEL=...`). No Python packages: anything the serving path imports must
   be COPY'd explicitly, and `test_web_image_files_are_enough_without_packages` enforces it.
