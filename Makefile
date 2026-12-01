@@ -12,7 +12,8 @@ DAG_ID := pii_redaction_pipeline
 .PHONY: help setup lint format test data validate baseline pipeline airflow airflow-run mlflow \
 	train experiments evaluate serve monitor clean docker-build docker-train status decode-sweep \
 	epoch-history compare promote fetch-model redact hooks train-gpu \
-	airflow-docker-up airflow-docker-run airflow-docker-logs airflow-docker-down
+	airflow-docker-up airflow-docker-run airflow-docker-logs airflow-docker-down \
+	azure-deploy azure-telemetry
 
 help:  ## List available targets
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-20s %s\n", $$1, $$2}'
@@ -100,11 +101,17 @@ fetch-model:  ## Download the released model (reports/registry/release.json) int
 promote:  ## Register MODEL in the MLflow registry as pii-redactor@champion (DECODE=best: tuned decoding)
 	$(RUN) promote $(if $(MODEL),--model $(MODEL)) $(if $(DECODE),--decode $(DECODE))
 
-serve:  ## Web app on http://localhost:8000 with the exported MODEL (make export-web first)
-	uv run python -m src.serving.server $(if $(MODEL),--model $(MODEL)) $(if $(PORT),--port $(PORT))
+serve:  ## Web app on http://localhost:8000 (+ /chat) with the exported MODEL; HOST=0.0.0.0 for phones on the LAN
+	uv run python -m src.serving.server $(if $(MODEL),--model $(MODEL)) $(if $(PORT),--port $(PORT)) $(if $(HOST),--host $(HOST))
 
-monitor:  ## Monitoring report over the web app's telemetry -> reports/monitoring/live.*
-	uv run python -m src.monitoring.report
+monitor:  ## Monitoring report over the web app's telemetry -> reports/monitoring/live.* (TELEMETRY=file)
+	uv run python -m src.monitoring.report $(if $(TELEMETRY),--telemetry $(TELEMETRY))
+
+azure-deploy:  ## Deploy the web app to Azure Container Apps with MODEL baked in (MIN_REPLICAS=1 on demo day)
+	uv run python scripts/azure_deploy.py deploy $(if $(MODEL),--model $(MODEL)) $(if $(MIN_REPLICAS),--min-replicas $(MIN_REPLICAS))
+
+azure-telemetry:  ## Download the deployed app's telemetry to artifacts/telemetry/azure/
+	uv run python scripts/azure_deploy.py telemetry
 
 monitor-simulate:  ## Simulated production week (normal, drift, latency) -> reports/monitoring/simulated_incident.*
 	uv run python -m src.monitoring.simulate $(if $(MODEL),--model $(MODEL))

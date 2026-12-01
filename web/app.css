@@ -47,6 +47,8 @@ h3 { margin: 1.25rem 0 0.5rem; font-size: 0.95rem; color: var(--muted); }
 .tagline { margin: 0.15rem 0 0; color: var(--muted); font-size: 0.92rem; }
 .muted { color: var(--muted); font-size: 0.88rem; }
 
+.header-right { display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap; justify-content: flex-end; }
+.nav-link { color: var(--accent); font-size: 0.9rem; }
 .status { font-size: 0.85rem; padding: 0.35rem 0.7rem; border-radius: 999px; border: 1px solid var(--line); white-space: nowrap; }
 .status.ready { color: var(--ok); border-color: var(--ok); }
 .status.failed { color: var(--error); border-color: var(--error); }

@@ -489,6 +489,67 @@ It loads the page, redacts and sends a sample, and checks that the telemetry was
 contains none of the prompt. `make test` runs the same check on a small model when Chromium is
 installed, and CI always does.
 
+### The chat demo: `/chat`
+
+A real LLM conversation (through [OpenRouter](https://openrouter.ai), a free model by default)
+where the provider only ever sees placeholders.
+
+```bash
+cp .env.example .env           # then paste your key: OPENROUTER_API_KEY=sk-or-...
+make serve MODEL=e2            # → http://localhost:8000/chat
+```
+
+- Each message is redacted in the browser, and every PII value becomes a **numbered
+  placeholder**: `Marie Tremblay` → `[FIRST_NAME_1] [LAST_NAME_1]`. The same value keeps the same
+  placeholder for the whole conversation, so the LLM can tell people apart and refer back to
+  them. A value replaced once is also replaced later even where the model misses it, wholly or
+  in part (`web/src/vault.js`). This is a safety net, not a guarantee: a value the model never
+  detects is sent as typed (validation recall is ~0.985), so check *Sent as* before sending.
+- The server (`src/serving/llm.py`) adds a system prompt telling the LLM to write placeholders
+  back verbatim, adds the API key (the browser never sees it) and streams the reply. The browser
+  swaps the placeholders back to the real values (highlighted green).
+- **You see / Provider sees** toggles between the real conversation and exactly what was sent
+  and received. The *Placeholder vault* lists placeholder → value; it lives only in the page
+  (*New chat* or a reload forgets it).
+- *Performance* shows the TF.js backend, model load time and redaction latency (last, median,
+  p95), plus LLM time to first token. `?backend=cpu` forces the CPU backend for comparison.
+- **Model picker:** `OPENROUTER_MODELS` lists the models users may pick in the header (first =
+  default; the choice is remembered in the browser), e.g.
+  `nvidia/nemotron-3.5-lightning:free,qwen/qwen3.8-27b:nitro`. The server only accepts models
+  from this list. `:nitro` routes to the fastest providers without pinning one. Measured on
+  1 Dec 2026 through the proxy: Qwen 3.8 nitro ~0.4 s to first token, gpt-oss-120b nitro
+  (Cerebras, ~850 tok/s) ~0.4 s, Llama 3.3 70B nitro (Groq, ~200 tok/s) ~0.35 s, Nemotron free
+  ~2.6 s.
+- **Reasoning off** (`OPENROUTER_REASONING`, default `off`): every request asks the model not to
+  think first, which cut Nemotron's first token from 6.6 s to 2.6 s. Models that must reason
+  (gpt-oss) refuse; the server then remembers them and asks for low effort instead.
+  `OPENROUTER_REASONING_ON` lists models that keep reasoning anyway: Nemotron free without it
+  invented placeholders (`[CURRENT_MONTH]`) and sometimes dropped the real ones, so it keeps
+  thinking (~6 s to first token).
+- `OPENROUTER_MODEL` sets a single model instead of a list (default `openrouter/free`, which
+  routes to a currently available free model). `OPENROUTER_PROVIDER` pins provider endpoints (e.g.
+  `OPENROUTER_MODEL=qwen/qwen3.8-27b` + `OPENROUTER_PROVIDER=cerebras/fp16`, sent as
+  `provider.only`; `OPENROUTER_ALLOW_FALLBACKS`, default `true`). The reply's caption shows the
+  model and provider that answered. Without a key, `/chat` loads but says the chat is disabled.
+
+**On a phone** (same Wi-Fi as the computer):
+
+```bash
+make serve MODEL=e2 HOST=0.0.0.0     # Windows: $env:PII_HOST="0.0.0.0"; scripts\run.cmd serve -Model e2
+ipconfig getifaddr en0               # macOS: the computer's LAN address (Windows: ipconfig)
+```
+
+Then open `http://<that address>:8000/chat` on the phone. macOS may ask to allow incoming
+connections for Python. Anyone on the network can use the chat (and your key's quota) while it
+runs this way.
+
+Phone-sized smoke test (`--strict` needs a trained model: checks nothing leaks and the reply is
+restored):
+
+```bash
+node web/scripts/chat_smoke.mjs http://127.0.0.1:8000 --strict --screenshots .
+```
+
 ### Browser latency: `latency`
 
 The operational success metric is the p95 time to redact a prompt in the browser (target 500 ms).
@@ -667,6 +728,48 @@ smoke test passes against the container
 > `docker` is not found in a terminal, either enable *Settings → Advanced → System* (installs
 > the CLI in `/usr/local/bin`) or add
 > `/Applications/Docker.app/Contents/Resources/bin` to `PATH`.
+
+### Deploy to Azure: `azure-deploy`, `azure-telemetry`
+
+The web app (redaction demo and chat demo) runs on **Azure Container Apps**. One-time setup:
+`brew install azure-cli` (Windows: `winget install Microsoft.AzureCLI`), `az login`,
+`az extension add -n containerapp`.
+
+```bash
+make export-web MODEL=e2 DECODE=best                 # the bundle to deploy
+uv run python scripts/azure_deploy.py deploy --model e2 --dry-run   # review the az commands
+make azure-deploy MODEL=e2                           # MIN_REPLICAS=1 on demo day (no cold start)
+make azure-telemetry && make monitor TELEMETRY=artifacts/telemetry/azure/events.jsonl
+```
+
+`scripts/azure_deploy.py` is idempotent; each deploy is a new revision:
+
+- **Image:** built with local Docker (for `linux/amd64`; start Docker Desktop first) from the
+  `deploy` target of `docker/web.Dockerfile` and pushed to Azure Container Registry (Azure for
+  Students does not allow registry builds; `--build acr` uses them where allowed), with the
+  model **baked in** (only the four bundle files the server
+  serves). Tag `<commit>-<model_version>`, so a rollback is the previous revision. It refuses
+  uncommitted changes.
+- **Secrets:** the OpenRouter key comes from `.env` (or the environment) and is stored as a
+  Container Apps secret. It is never in the image: `.env` is excluded from the build context.
+  `OPENROUTER_MODEL`/`PROVIDER`/`ALLOW_FALLBACKS` and the rate-limit variables are passed
+  through.
+- **Telemetry:** an Azure Files share mounted at `/telemetry`, so events survive restarts and
+  redeploys. The file rotates at 50 MB, keeping 5 old files (`PII_TELEMETRY_MAX_MB`,
+  `PII_TELEMETRY_BACKUPS`). At most **one replica**: the file has a single writer.
+- **Ingress:** HTTPS only, port 8000, liveness/readiness probes on `/api/health`.
+- **Open access, rate limited** (`src/serving/limits.py`): per client, 10 chat messages and 60
+  telemetry events a minute; 60 chat messages a minute in total; 4 replies streaming at once
+  (`PII_CHAT_PER_MINUTE`, `PII_CHAT_GLOBAL_PER_MINUTE`, `PII_CHAT_CONCURRENCY`,
+  `PII_TELEMETRY_PER_MINUTE`). Over the limit, the chat shows "Slow down". The client address
+  comes from the last `X-Forwarded-For` entry, the one Azure's proxy adds
+  (`PII_TRUSTED_PROXIES=1`; locally 0, the socket address). The OpenRouter key also has a
+  spending limit.
+
+Resources (in `pii-redaction-rg`, Canada Central): the registry and storage account (names
+derived from the subscription), the Container Apps environment, a managed identity that pulls
+from the registry, and the app `pii-redaction-web`. Delete everything with
+`az group delete -n pii-redaction-rg`.
 
 ## 12. GPU training: `train-gpu`
 

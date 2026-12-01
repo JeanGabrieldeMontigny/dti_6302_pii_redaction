@@ -6,9 +6,12 @@
 #   make web-docker-up MODEL=e2          (Windows: scripts\run.cmd web-docker-up -Model e2)
 #   -> http://localhost:8000
 #
-# The model is NOT baked in: export it first (make export-web MODEL=e2), and the exported
-# bundles in artifacts/web_models/ are mounted read-only at /models (docker-compose.yml, service
-# `web`). Telemetry is written to /telemetry/events.jsonl, mounted from artifacts/telemetry/ so
+# Two targets:
+# - `web` (docker compose): the model is NOT baked in. Export it first (make export-web
+#   MODEL=e2); the exported bundles in artifacts/web_models/ are mounted read-only at /models
+#   (docker-compose.yml, service `web`).
+# - `deploy` (Azure, scripts/azure_deploy.py): one exported bundle baked in, so the image is
+#   one exact (code, model) version and a rollback is the previous image. Telemetry is written to /telemetry/events.jsonl, mounted from artifacts/telemetry/ so
 # `make monitor` on the host can read it.
 #
 # The server and the telemetry schema use only the Python standard library, so the image has no
@@ -22,7 +25,7 @@ COPY web/package.json web/package-lock.json ./
 RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund
 
 # --- Runtime --------------------------------------------------------------------------------
-FROM python:3.12-slim-bookworm
+FROM python:3.12-slim-bookworm AS web
 WORKDIR /app
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
@@ -39,9 +42,9 @@ RUN useradd --create-home --uid 10001 app \
 COPY src/__init__.py src/
 COPY src/data/__init__.py src/data/schema.py src/data/
 COPY src/monitoring/__init__.py src/monitoring/telemetry.py src/monitoring/
-COPY src/serving/__init__.py src/serving/server.py src/serving/
+COPY src/serving/__init__.py src/serving/server.py src/serving/llm.py src/serving/limits.py src/serving/
 # Web app (plain ES modules, no build step) and the one TF.js bundle it imports.
-COPY web/index.html web/app.css web/
+COPY web/index.html web/app.css web/chat.html web/chat.css web/
 COPY web/src web/src
 COPY --from=tfjs /build/node_modules/@tensorflow/tfjs/dist/tf.fesm.min.js web/node_modules/@tensorflow/tfjs/dist/
 
@@ -55,3 +58,15 @@ EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
     CMD python -c "import os, urllib.request; urllib.request.urlopen('http://127.0.0.1:%s/api/health' % os.environ['PII_PORT'], timeout=2)"
 CMD ["python", "-m", "src.serving.server"]
+
+# --- Deploy image: the selected model baked in -------------------------------------------------
+#   docker build -f docker/web.Dockerfile --target deploy \
+#     --build-arg MODEL_VERSION=e2_dilated_cnn-c248229c --build-arg GIT_COMMIT=$(git rev-parse --short HEAD) .
+# Only the bundle files the server serves are copied (not parity_fixture.json, which holds
+# validation text).
+FROM web AS deploy
+ARG MODEL_VERSION
+RUN test -n "$MODEL_VERSION" || { echo "build arg MODEL_VERSION is required" >&2; exit 1; }
+COPY artifacts/web_models/${MODEL_VERSION}/model.json artifacts/web_models/${MODEL_VERSION}/group1-shard1of1.bin artifacts/web_models/${MODEL_VERSION}/preprocessing.json artifacts/web_models/${MODEL_VERSION}/model_card.json /models/${MODEL_VERSION}/
+ENV PII_MODEL=${MODEL_VERSION}
+LABEL org.opencontainers.image.version=$MODEL_VERSION

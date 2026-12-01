@@ -59,6 +59,7 @@ services:
     build:
       context: .
       dockerfile: docker/web.Dockerfile
+      target: web                           # the `deploy` target bakes a model in (Azure)
       args:
         GIT_COMMIT: ${GIT_COMMIT:-unknown}
     image: pii-redaction-web
@@ -69,6 +70,10 @@ services:
       - ./artifacts/telemetry:/telemetry    # events.jsonl, read by `make monitor` on the host
     environment:
       PII_MODEL: ${MODEL:-}                 # model version or prefix; empty = newest export
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}   # chat demo (/chat); from .env, never baked in
+      OPENROUTER_MODEL: ${OPENROUTER_MODEL:-}
+      OPENROUTER_PROVIDER: ${OPENROUTER_PROVIDER:-}
+      OPENROUTER_ALLOW_FALLBACKS: ${OPENROUTER_ALLOW_FALLBACKS:-}
     restart: unless-stopped
 
 volumes:

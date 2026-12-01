@@ -4,6 +4,10 @@
 .airflow
 data
 artifacts
+# ...except exported browser bundles, for the web image's `deploy` target (model baked in).
+!artifacts/web_models
+artifacts/web_models/**/parity_fixture.json
+artifacts/web_models/**/monitoring_reference.json
 mlartifacts
 mlflow.db
 mlruns
@@ -12,3 +16,7 @@ notebooks
 web/node_modules
 .pytest_cache
 .ruff_cache
+# Secrets: remote builders (az acr build) upload the whole context, so keep keys out of it.
+.env
+.env.*
+!.env.example
