@@ -102,7 +102,12 @@ exist on every machine.
 - **Azure** (`scripts/azure_deploy.py`, `make azure-deploy`): Container Apps, open access with
   per-client rate limits (`src/serving/limits.py`; behind Azure's proxy the client is the last
   `X-Forwarded-For` entry), model baked into the image (`deploy` target), telemetry on an Azure
-  Files share with rotation, max one replica (single telemetry writer). Not deployed yet.
+  Files share with rotation, max one replica (single telemetry writer). Deployed 1 Dec 2026
+  (`ec647d1f`, chat on `nvidia/nemotron-3.5-lightning:free`) to Azure for Students, which
+  forbids registry builds (ACR Tasks), so the image is built locally for linux/amd64 and
+  pushed; the environment must be `ConsumptionOnly` (Express cannot mount storage). Verified
+  through the ingress: SSE streams unbuffered, telemetry lands on the share, rate limits key
+  on the proxy-appended client address (forged X-Forwarded-For does not bypass them).
 - **Web app in Docker:** `docker/web.Dockerfile` (compose service `web`, profile `web`;
   `make web-docker-up MODEL=...`). No Python packages: anything the serving path imports must
   be COPY'd explicitly, and `test_web_image_files_are_enough_without_packages` enforces it.
