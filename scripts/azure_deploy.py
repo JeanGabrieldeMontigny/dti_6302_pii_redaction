@@ -6,8 +6,10 @@
 
 What `deploy` does (idempotent: re-running updates in place, each deploy is a new revision):
 
-1. Builds the image in Azure Container Registry from the `deploy` target of
-   docker/web.Dockerfile, with the exported model baked in. Tag: <git commit>-<model version>.
+1. Builds the image from the `deploy` target of docker/web.Dockerfile, with the exported
+   model baked in, and pushes it to Azure Container Registry. Tag: <git commit>-<model
+   version>. Built with local Docker for linux/amd64 by default (Azure for Students does not
+   allow registry builds, ACR Tasks); --build acr builds in the registry instead.
    Refuses a dirty working tree (as evidence runs do), unless --allow-dirty.
 2. Creates (once) the resource group, the registry, a storage account with a file share for
    telemetry, a Container Apps environment, and a managed identity that may pull from the
@@ -88,6 +90,14 @@ class Az:
             return False
         proc = subprocess.run([self.exe, *args, "-o", "none"], capture_output=True, text=True)
         return proc.returncode == 0
+
+
+def run_local(dry_run: bool, *args: str) -> None:
+    print(f"$ {shlex.join(args)}", flush=True)
+    if dry_run:
+        return
+    if subprocess.run(args, cwd=ROOT).returncode != 0:
+        sys.exit(f"{args[0]} {args[1]} failed")
 
 
 def git(*args: str) -> str:
@@ -197,12 +207,25 @@ def deploy(a) -> None:
     az.run("group", "create", "-n", g, "-l", loc)
     if not az.exists("acr", "show", "-n", n["registry"], "-g", g):
         az.run("acr", "create", "-n", n["registry"], "-g", g, "-l", loc, "--sku", "Basic")
-    az.run(
-        "acr", "build", "-r", n["registry"], "-t", image_name,
-        "-f", "docker/web.Dockerfile", "--target", "deploy",
-        "--build-arg", f"MODEL_VERSION={model}", "--build-arg", f"GIT_COMMIT={commit}",
-        str(ROOT),
-    )  # fmt: skip
+    build_args = ["--build-arg", f"MODEL_VERSION={model}", "--build-arg", f"GIT_COMMIT={commit}"]
+    dockerfile = ["-f", "docker/web.Dockerfile", "--target", "deploy"]
+    if a.build == "acr":  # cloud build: not allowed on Azure for Students subscriptions
+        az.run(
+            "acr",
+            "build",
+            "-r",
+            n["registry"],
+            "-t",
+            image_name,
+            *dockerfile,
+            *build_args,
+            str(ROOT),
+        )
+    else:  # local Docker, for Azure's platform (linux/amd64, also from an Apple silicon Mac)
+        az.run("acr", "login", "-n", n["registry"])
+        run_local(a.dry_run, "docker", "build", "--platform", "linux/amd64", *dockerfile,
+                  *build_args, "-t", image, str(ROOT))  # fmt: skip
+        run_local(a.dry_run, "docker", "push", image)
 
     if not az.exists("storage", "account", "show", "-n", n["storage"], "-g", g):
         az.run(
@@ -324,6 +347,12 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--registry", help="registry name (default: derived, globally unique)")
     parser.add_argument("--storage", help="storage account name (default: derived)")
     parser.add_argument("--min-replicas", type=int, default=0, choices=[0, 1])
+    parser.add_argument(
+        "--build",
+        choices=["local", "acr"],
+        default="local",
+        help="build with local Docker and push (default), or in the registry (ACR Tasks)",
+    )
     parser.add_argument("--allow-dirty", action="store_true")
     parser.add_argument("--dry-run", action="store_true", help="print the az commands only")
     a = parser.parse_args(argv)

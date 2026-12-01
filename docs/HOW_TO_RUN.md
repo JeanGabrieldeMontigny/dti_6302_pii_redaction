@@ -731,8 +731,10 @@ make azure-telemetry && make monitor TELEMETRY=artifacts/telemetry/azure/events.
 
 `scripts/azure_deploy.py` is idempotent; each deploy is a new revision:
 
-- **Image:** built in Azure Container Registry from the `deploy` target of
-  `docker/web.Dockerfile`, with the model **baked in** (only the four bundle files the server
+- **Image:** built with local Docker (for `linux/amd64`; start Docker Desktop first) from the
+  `deploy` target of `docker/web.Dockerfile` and pushed to Azure Container Registry (Azure for
+  Students does not allow registry builds; `--build acr` uses them where allowed), with the
+  model **baked in** (only the four bundle files the server
   serves). Tag `<commit>-<model_version>`, so a rollback is the previous revision. It refuses
   uncommitted changes.
 - **Secrets:** the OpenRouter key comes from `.env` (or the environment) and is stored as a
