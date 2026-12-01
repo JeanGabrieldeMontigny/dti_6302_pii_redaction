@@ -95,7 +95,8 @@ exist on every machine.
   UNK rate barely moves for French (accents are in the vocabulary): it catches new scripts, not
   new Latin-alphabet languages.
 - **Architecture diagram:** Mermaid source in README (Architecture). `reports/figures/architecture.png`
-  is a render of it (mermaid 11 in headless Chromium): re-render after editing the diagram.
+  is a render of it (`make diagram`: mermaid 11 in headless Chromium): re-render after editing
+  the diagram.
 - **Chat demo** (`/chat`): `web/chat.html` + `web/src/chat.js`; numbered
   placeholders (`[LAST_NAME_1]`) via `web/src/vault.js`, mapping kept only in the page; the
   server's `/api/chat` (`src/serving/llm.py`, stdlib) adds the system prompt + OpenRouter key

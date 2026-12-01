@@ -156,7 +156,15 @@ Detection recall counts a gold entity as redacted when **all** of its characters
 predicted spans of any type (`evaluation.min_coverage`). Precision is measured on characters.
 Metrics are also sliced by `locale`, `document_format` and `domain`.
 
-Numeric targets are still to be agreed by the team, informed by the baseline results below.
+**Targets.**
+
+- **Primary:** maximise detection recall subject to char precision ≥ 0.85. The operating point
+  (threshold, word snap) is chosen on validation by the decode sweep.
+- **Operational:** browser p95 below 500 ms per prompt (median ~770 characters), measured with
+  `make latency` on 200 validation prompts, both on a GPU and on software WebGL.
+
+The selected model meets both: validation recall 0.985 at char precision 0.867, and p95 of 17 ms
+(GPU) and 181 ms (software). See [Model selection](#model-selection).
 
 ## Baselines
 
@@ -296,31 +304,33 @@ flowchart LR
     VR --> PRE[preprocess<br/>uid-grouped split]
     PRE --> VP{{validate_processed<br/>zero leakage}}
     VP --> TRAIN[train Keras tagger<br/>+ regex baseline<br/>+ decode sweep]
-    TRAIN --> EVAL[evaluate<br/>unseen-value slice<br/>test split once]
+    TRAIN --> EVAL[evaluate · compare<br/>unseen-value slice<br/>test split once]
+    EVAL --> PROM[promote<br/>evidence only]
   end
 
   subgraph STORE["Versioned storage & tracking"]
     direction TB
     DATA[("data/raw, data/processed<br/>SHA-256 manifests<br/>data_version")]
-    MODEL[("artifacts/models/&lt;version&gt;<br/>model.keras<br/>preprocessing.json<br/>model_card.json")]
-    MLF[("MLflow runs<br/>+ reports/ evidence<br/>git commit · data_version")]
+    MODEL[("artifacts/models/&lt;version&gt;<br/>model.keras · preprocessing.json<br/>model_card.json")]
+    MLF[("MLflow runs + registry<br/>pii-redactor@champion<br/>reports/ evidence in Git")]
+    REL[("GitHub Release<br/>model zip + SHA-256")]
   end
 
-  subgraph DEPLOY["Deployment"]
+  subgraph DEPLOY["Deployment · Docker image, local or Azure Container Apps"]
     direction TB
-    EXP[export-web<br/>TF.js model<br/>parity checks<br/>reference profile]
-    SRV[serve<br/>app · model bundle<br/>telemetry collector]
+    EXP[export-web DECODE=best<br/>TF.js model · parity checks<br/>reference profile]
+    SRV[stdlib server<br/>app + model bundle<br/>/api/telemetry · /api/chat<br/>rate limits]
     EXP --> SRV
   end
 
   subgraph BROWSER["User's browser"]
-    APP[Web app<br/>TF.js redactor]
+    APP[Redaction page · chat<br/>TF.js redactor<br/>placeholder vault]
   end
-  LLM[(LLM provider)]
+  LLM[(LLM provider<br/>via OpenRouter)]
 
   subgraph MON["Monitoring"]
     direction TB
-    TEL[("telemetry.jsonl<br/>statistics, no text")]
+    TEL[("telemetry JSONL<br/>statistics, no text<br/>local or Azure Files")]
     MREP[monitor<br/>proxies vs reference<br/>calibrated alerts → actions]
     TEL --> MREP
   end
@@ -329,10 +339,12 @@ flowchart LR
   ING -.-> DATA
   PRE -.-> DATA
   TRAIN -.-> MODEL
-  TRAIN & EVAL -.-> MLF
+  TRAIN & EVAL & PROM -.-> MLF
   MODEL --> EXP
+  EXP -.-> REL
   SRV -->|model.json, weights,<br/>preprocessing.json| APP
-  APP -->|redacted prompt only| LLM
+  APP -->|placeholders only| SRV
+  SRV -->|placeholders only| LLM
   APP -->|stats only| TEL
   MREP -->|retrain / roll back| TRAIN
 ```
@@ -345,8 +357,27 @@ A rendered copy for the report and slides: `reports/figures/architecture.png`.
   Python redactor's spans exactly.
 - **Storage:** data and models are files with SHA-256 manifests (no feature store: the only
   feature is the text). MLflow holds runs. `reports/` holds the evidence committed to Git.
-- **The provider never sees PII:** the model runs on the user's device, and the server only
-  receives the anonymous statistics it validates.
+- **The provider never sees PII:** the model runs on the user's device. In the chat demo, the
+  server's `/api/chat` proxy and the LLM provider only receive numbered placeholders
+  (`[LAST_NAME_1]`): the mapping back to the real values stays in the page. The collector only
+  accepts the anonymous statistics it validates.
+
+## Tool choices
+
+| Need | Choice | Why (and what we didn't pick) |
+| --- | --- | --- |
+| Model | TensorFlow/Keras 3, character-level CNN | Course framework. Code points as input: no tokenizer, so Python and JavaScript offsets agree exactly. Only layers TF.js implements. |
+| Data validation | Custom checks (`src/data/validate.py`) | The rules are about nested spans relative to the text, which TFDV / Great Expectations don't express naturally. |
+| Experiment tracking, registry | MLflow (local SQLite) | Params, metrics, artifacts, lineage tags and a model registry alias with no server to run. |
+| Orchestration | Airflow | Explicit task dependencies, per-task retries and logs. The tasks are thin wrappers over the same `pipelines/steps.py` functions the CLI runs, so nothing is Airflow-only. Docker for Windows. |
+| Serving | TF.js in the browser (edge) | The requirement is that raw prompts never leave the device. A REST model server (FastAPI, TF Serving) would have to receive the unredacted text. |
+| Web server | Python standard library | Serves static files and three small endpoints. No dependencies: a 212 MB image, no Python packages, a small attack surface. |
+| Monitoring | Custom signals + bootstrap thresholds | Telemetry must be text-free statistics, and the useful signals are domain-specific (spans per 1k characters, label mix). Evidently expects feature/prediction tables we deliberately don't collect. |
+| Environment | uv + `uv.lock`, Docker | Locked, fast, identical on macOS, Windows and Linux. |
+| CI | GitHub Actions | Next to the code. Pull requests stay fast; merges run browser tests and the image build. |
+| Cloud (optional) | Azure Container Apps, deployed by `scripts/azure_deploy.py` | Available on Azure for Students: HTTPS ingress, file-share mounts, managed secrets. One app and one share, so an idempotent script instead of Terraform. |
+| Model distribution | GitHub Release | Models stay out of Git. A zip with a committed SHA-256 (`make fetch-model`). |
+| Chat demo LLM | OpenRouter | One API for several models, including free ones. Demo only: the redactor doesn't depend on it. |
 
 ## Pipeline & orchestration
 
@@ -378,6 +409,14 @@ MLflow runs, models and reports to a Docker volume so they never mix with local 
 
 Local Airflow state (SQLite metadata DB, logs, generated admin password) lives in `.airflow/`
 (git-ignored).
+
+**Run evidence:** [`reports/pipeline/airflow_run.md`](reports/pipeline/airflow_run.md) records a
+full DAG run with E1 from clean commit `92db2c9` (`make airflow-run`, then
+`make airflow-report`). It lists every task with its upstream, state, try and allowed retries,
+and duration, plus the summary each task produced. All six tasks succeeded on the first try in
+115 s. The MLflow run is tagged with the Airflow run id, and E1 reproduced the committed metrics
+exactly (recall 0.5594, precision 0.9413). The run sent its reports to `artifacts/` (via
+`PII_CONFIG_OVERRIDES`), so the committed per-experiment evidence is unchanged.
 
 ## Training & experiment tracking
 
@@ -506,16 +545,18 @@ The model runs **in the user's browser** with TensorFlow.js; prompts never leave
 
 ```bash
 make web-setup                 # once: JavaScript dependencies (Node.js 20+)
+make fetch-model               # the selected model, trained + exported (or: train, then export-web)
 make export-web MODEL=e2 DECODE=best   # TF.js bundle with the selected operating point + parity checks
-make serve MODEL=e2                     # http://localhost:8000
+make serve MODEL=e2                     # http://localhost:8000 (redaction) and /chat (chat demo)
 make web-docker-up MODEL=e2             # or the same app in Docker (docker/web.Dockerfile)
+make azure-deploy MODEL=e2              # or on Azure Container Apps (see below)
 ```
 
 The Docker image (`python:3.12-slim`, non-root, health check) contains the app, TF.js and the
 collector, and installs no Python packages because the server is standard-library only. The
 exported bundles are mounted read-only from `artifacts/web_models/`, so one image serves any model
-version, and telemetry is written to the mounted `artifacts/telemetry/`. No secrets or cloud
-resources are involved: the deployment is a static app plus a collector.
+version, and telemetry is written to the mounted `artifacts/telemetry/`. The image's `deploy`
+target bakes one model in, for the cloud.
 
 | Component | What it does |
 | --- | --- |
@@ -523,7 +564,92 @@ resources are involved: the deployment is a static app plus a collector.
 | `web/src/redactor.js` | The browser path: code points → vocabulary ids → windows → TF.js → stitching → decoding → typed placeholders. A port of the Python code, with the same input contract (`INVALID_TYPE`, `EMPTY_INPUT`, `INPUT_TOO_LONG` over 20,000 characters) and response (`redacted_text`, `spans`, `offset_unit: codepoint`, `model_version`, `latency_ms`). |
 | `web/index.html`, `web/src/app.js` | The demo app: live highlighting, the redacted prompt the provider would receive, threshold and whole-word controls, sample prompts (including a French-Canadian drift example). |
 | `src/serving/server.py` | Standard-library server: the app, TF.js, the model bundle, `GET /api/health`, and `POST /api/telemetry`. Serves only known files. |
-| `src/monitoring/telemetry.py` | Closed telemetry schema (statistics only; unknown fields such as text are rejected), stored as JSON Lines. |
+| `src/monitoring/telemetry.py` | Closed telemetry schema (statistics only; unknown fields such as text are rejected), stored as JSON Lines, rotated at 50 MB. |
+| `web/chat.html`, `web/src/chat.js`, `web/src/vault.js` | The chat demo: each message is redacted in the browser, and values get numbered placeholders (`[LAST_NAME_1]`) that stay the same for the whole conversation. The reply is restored in the page, and a toggle shows what the provider saw. |
+| `src/serving/llm.py` | `/api/chat`: adds the system prompt and the OpenRouter key (server side only), then streams the reply back (SSE). Logs only status and error category, never content. |
+| `src/serving/limits.py` | Per-client and global rate limits on `/api/chat` and `/api/telemetry` (429 with `Retry-After`). |
+| `scripts/azure_deploy.py` | Azure Container Apps deployment (below). |
+
+### Prediction contract
+
+The redactor (`web/src/redactor.js` in the browser, `src/serving/redactor.py` in Python, with
+identical output) takes a string of 1 to 20,000 characters. Real output of the selected model
+with its deployed decoding (threshold 0.05 + word snap; `make redact`):
+
+```text
+Hi, I'm Joseph Zarecki. Text me at 727-360-0442 or email josephzarecki55@yahoo.com
+```
+
+```json
+{
+  "redacted_text": "[OCCUPATION], I'm [FIRST_NAME] [LAST_NAME]. Text me at [PHONE_NUMBER] or email [EMAIL]",
+  "spans": [
+    {"start": 0, "end": 2, "label": "occupation", "score": 0.0315},
+    {"start": 8, "end": 14, "label": "first_name", "score": 0.9996},
+    {"start": 15, "end": 22, "label": "last_name", "score": 0.9998},
+    {"start": 35, "end": 47, "label": "phone_number", "score": 0.9998},
+    {"start": 57, "end": 82, "label": "email", "score": 0.9999}
+  ],
+  "offset_unit": "codepoint",
+  "model_version": "e2_dilated_cnn-c248229c",
+  "latency_ms": 71.7
+}
+```
+
+The first span shows the cost of the high-recall operating point: "Hi" is redacted with a low
+score (0.03). Losing a word of context is the accepted price of catching 98.5% of PII. The demo
+page's threshold slider shows the trade-off live.
+
+**Invalid input** raises an error with a code, and the page shows it instead of sending:
+
+| Input | Code |
+| --- | --- |
+| not a string | `INVALID_TYPE` |
+| `""` | `EMPTY_INPUT: text is empty` |
+| more than 20,000 characters | `INPUT_TOO_LONG` |
+
+**Server endpoints:**
+
+| Request | Response |
+| --- | --- |
+| `GET /api/health` | `200 {"status": "ok", "model_version": "e2_dilated_cnn-c248229c", "chat": false, "models": []}` |
+| `POST /api/telemetry` with a valid statistics event | `202 {"status": "accepted"}` |
+| `POST /api/telemetry` with `{"event": "redaction", ..., "text": "Hi, I'm Joseph"}` | `422 {"error": "unknown fields (telemetry never carries text): ['text']"}` |
+| Too many requests from one client | `429` with `Retry-After` |
+
+### Chat demo: `/chat`
+
+A real LLM chat, where the provider only ever sees placeholders:
+
+1. The user types a message.
+2. The browser redacts it and replaces each value with a numbered placeholder. A value the model
+   misses later is replaced again if it is already known, and the user can mark a value as not
+   PII.
+3. `/api/chat` forwards the pseudonymised conversation to the LLM through OpenRouter.
+4. The streamed reply has the real values restored in the page.
+
+A toggle shows the conversation as the user sees it and as the provider sees it. The OpenRouter
+key lives in `.env` (gitignored, see `.env.example`) and never reaches the browser. Without a
+key, `/chat` loads but says the chat is disabled.
+
+### Cloud: Azure Container Apps
+
+`make azure-deploy MODEL=...` (`scripts/azure_deploy.py`, idempotent; `--dry-run` prints the
+`az` commands) deploys the same image with the model baked in. It refuses uncommitted changes,
+and images are tagged `<commit>-<model_version>`, so a rollback is the previous revision.
+
+Resources (resource group `pii-redaction-rg`, Canada Central):
+
+- a container registry;
+- a storage account with an Azure Files share for telemetry (survives restarts; one replica, so
+  one writer);
+- the Container Apps environment;
+- a managed identity for registry pulls;
+- the app: HTTPS ingress, health probes on `/api/health`.
+
+**Secrets:** the OpenRouter key is a Container Apps secret, never in the image or the
+repository. Access is open, with the rate limits above. `make azure-telemetry` downloads the
+telemetry for `make monitor`. Details: [HOW_TO_RUN](docs/HOW_TO_RUN.md#deploy-to-azure-azure-deploy-azure-telemetry).
 
 **Training-serving consistency** is tested, not assumed: `export-web` and CI check that (1) TF.js
 reproduces Keras' per-character probabilities (max difference ~1e-6) and (2) the browser redactor
@@ -585,8 +711,16 @@ CI (`.github/workflows/ci.yml`):
   validation is drawn from train, so test results may be lower than validation results.
 - Documents with overlapping spans (24 of 200k) are dropped because the planned tagging scheme
   is flat.
-- Span offsets are Python code-point indices; the browser runtime works in UTF-16 code units, so
-  offsets must be converted for non-BMP characters (e.g. emoji).
+- The data is synthetic: real chat prompts (typos, mixed languages, pasted logs) may behave
+  differently. French-Canadian text causes false positives: "Bonjour" is redacted as a last
+  name. Monitoring catches the shift (label drift and over-redaction alerts), but only retraining
+  fixes it.
+- Weakest labels: occupation (0.83 test recall), company name (0.94), time (0.94).
+  Structured documents are harder than free text.
+- The first redaction for a new input size can take 1–3 s while TF.js compiles GPU shaders
+  (excluded from p95). Padding inputs to a few fixed sizes would remove it.
+- Results differ slightly across OS and hardware (floating-point kernels). All reported runs come
+  from one machine.
 - `make airflow-run` prints a harmless SQLAlchemy `MissingGreenlet` traceback from Airflow's SQLite
   connection cleanup after the run has already succeeded.
 
