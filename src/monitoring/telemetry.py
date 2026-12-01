@@ -20,6 +20,8 @@ from __future__ import annotations
 
 import json
 import math
+import os
+import threading
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -127,19 +129,54 @@ def parse_event(body: bytes) -> dict:
 
 
 class TelemetryStore:
-    """Append-only JSON Lines file; the server adds the receive time."""
+    """Append-only JSON Lines file; the server adds the receive time.
 
-    def __init__(self, path: Path):
+    Bounded: when the file reaches ``max_bytes`` it is rotated to ``<name>.1`` (older files
+    shift to ``.2`` ... ``.<backups>``, the oldest is dropped), so a public endpoint cannot fill
+    the disk (e.g. the Azure Files volume). ``read`` returns every kept file, oldest first.
+    Environment for the server: ``PII_TELEMETRY_MAX_MB`` (default 50), ``PII_TELEMETRY_BACKUPS``
+    (default 5)."""
+
+    def __init__(self, path: Path, max_bytes: int = 50 * 1024 * 1024, backups: int = 5):
         self.path = path
+        self.max_bytes = max_bytes
+        self.backups = backups
+        self.lock = threading.Lock()  # the server appends from several threads
         path.parent.mkdir(parents=True, exist_ok=True)
+
+    @classmethod
+    def from_env(cls, path: Path) -> TelemetryStore:
+        max_mb = float(os.environ.get("PII_TELEMETRY_MAX_MB", "") or 50)
+        backups = int(os.environ.get("PII_TELEMETRY_BACKUPS", "") or 5)
+        return cls(path, max_bytes=int(max_mb * 1024 * 1024), backups=backups)
+
+    def _backup(self, i: int) -> Path:
+        return self.path.with_name(f"{self.path.name}.{i}")
+
+    def _rotate(self) -> None:
+        self._backup(self.backups).unlink(missing_ok=True)
+        for i in range(self.backups - 1, 0, -1):
+            if self._backup(i).exists():
+                self._backup(i).replace(self._backup(i + 1))
+        if self.backups:
+            self.path.replace(self._backup(1))
+        else:
+            self.path.unlink()
 
     def append(self, event: dict) -> None:
         record = {"received_at": datetime.now(UTC).isoformat(timespec="milliseconds"), **event}
-        with self.path.open("a", encoding="utf-8") as f:
-            f.write(json.dumps(record, separators=(",", ":")) + "\n")
+        line = json.dumps(record, separators=(",", ":")) + "\n"
+        with self.lock:
+            if self.path.exists() and self.path.stat().st_size + len(line) > self.max_bytes:
+                self._rotate()
+            with self.path.open("a", encoding="utf-8") as f:
+                f.write(line)
 
     def read(self) -> list[dict]:
-        if not self.path.exists():
-            return []
-        with self.path.open(encoding="utf-8") as f:
-            return [json.loads(line) for line in f if line.strip()]
+        files = [self._backup(i) for i in range(self.backups, 0, -1)] + [self.path]
+        events = []
+        for file in files:
+            if file.exists():
+                with file.open(encoding="utf-8") as f:
+                    events.extend(json.loads(line) for line in f if line.strip())
+        return events

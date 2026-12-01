@@ -385,7 +385,9 @@ async function send() {
     });
     if (!res.ok) {
       const body = await res.json().catch(() => ({}));
-      throw new Error(body.error ?? `HTTP ${res.status}`);
+      const err = new Error(body.error ?? `HTTP ${res.status}`);
+      if (res.status === 429) err.rateLimited = body.retry_after ?? Number(res.headers.get("Retry-After"));
+      throw err;
     }
     let first = null;
     let finished = false;
@@ -435,7 +437,8 @@ async function send() {
       vault = before;
       if (!el.prompt.value.trim()) el.prompt.value = draftSent; // keep a newer draft if typed
       autoGrow();
-      if (!stopped) showBanner(`LLM error: ${err.message}`);
+      if (err.rateLimited) showBanner(`Slow down: this demo allows a few messages per minute. Try again in ${err.rateLimited} s.`);
+      else if (!stopped) showBanner(`LLM error: ${err.message}`);
     }
   } finally {
     if (state.abort === abort) state.abort = null;

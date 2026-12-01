@@ -15,6 +15,9 @@ The model runs in the user's browser (TF.js); this server never sees a prompt. I
                          redacted conversation to OpenRouter and streams the reply (SSE). Needs
                          ``OPENROUTER_API_KEY`` (environment or ``.env``), else 503
 
+Both POST endpoints are rate limited per client (``src/serving/limits.py``): the app is open
+to anyone with the URL, so one client must not exhaust the LLM budget or the telemetry disk.
+
     uv run python -m src.serving.server --model e2 [--port 8000]
 """
 
@@ -32,6 +35,7 @@ from pathlib import Path
 
 from src.monitoring.telemetry import MAX_EVENT_BYTES, TelemetryError, TelemetryStore, parse_event
 from src.serving import llm
+from src.serving.limits import Limits
 
 log = logging.getLogger(__name__)
 ROOT = Path(__file__).resolve().parents[2]
@@ -50,11 +54,13 @@ class App:
         telemetry: TelemetryStore,
         tfjs_dir: Path = TFJS_DIR,
         chat: llm.ChatConfig | None = None,
+        limits: Limits | None = None,
     ):
         self.model_dir = model_dir
         self.telemetry = telemetry
         self.tfjs_dir = tfjs_dir
         self.chat = chat
+        self.limits = limits or Limits()
         card = model_dir / "model_card.json"
         self.model_version = (
             json.loads(card.read_text())["model_version"] if card.exists() else model_dir.name
@@ -106,8 +112,29 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("X-Frame-Options", "DENY")
         self.send_header("Referrer-Policy", "no-referrer")
 
-    def _json(self, status: HTTPStatus, payload: dict) -> None:
-        self._send(status, json.dumps(payload).encode(), "application/json")
+    def _json(self, status: HTTPStatus, payload: dict, headers: dict | None = None) -> None:
+        body = json.dumps(payload).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        for name, value in (headers or {}).items():
+            self.send_header(name, value)
+        self._security_headers()
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _client(self) -> str:
+        return self.app.limits.client(self.client_address[0], self.headers.get("X-Forwarded-For"))
+
+    def _too_many(self, wait: float, what: str) -> None:
+        seconds = max(1, round(wait + 0.5))
+        log.warning("rate limited: %s", what)  # no client address in the logs
+        self._json(
+            HTTPStatus.TOO_MANY_REQUESTS,
+            {"error": f"too many requests: try again in {seconds} s", "retry_after": seconds},
+            {"Retry-After": str(seconds)},
+        )
 
     def do_GET(self):  # noqa: N802 (http.server API)
         if self.path.split("?", 1)[0] == "/api/health":
@@ -144,6 +171,9 @@ class Handler(BaseHTTPRequestHandler):
             return self._chat()
         if self.path != "/api/telemetry":
             return self._json(HTTPStatus.NOT_FOUND, {"error": "not found"})
+        wait = self.app.limits.telemetry.acquire(self._client())
+        if wait:
+            return self._too_many(wait, "telemetry")
         length = self._body_length(MAX_EVENT_BYTES)
         if length is None:
             return
@@ -164,6 +194,18 @@ class Handler(BaseHTTPRequestHandler):
                 HTTPStatus.SERVICE_UNAVAILABLE,
                 {"error": "chat disabled: set OPENROUTER_API_KEY (environment or .env)"},
             )
+        limits = self.app.limits
+        wait = limits.chat.acquire(self._client()) or limits.chat_global.acquire()
+        if wait:
+            return self._too_many(wait, "chat")
+        if not limits.streams.acquire(blocking=False):
+            return self._too_many(5, "chat concurrency")
+        try:
+            self._stream_chat()
+        finally:
+            limits.streams.release()
+
+    def _stream_chat(self) -> None:
         length = self._body_length(llm.MAX_CHAT_BYTES)
         if length is None:
             return
@@ -202,13 +244,14 @@ def make_server(
     port: int,
     tfjs_dir: Path = TFJS_DIR,
     chat: llm.ChatConfig | None = None,
+    limits: Limits | None = None,
 ) -> ThreadingHTTPServer:
     for name in ("model.json", "preprocessing.json"):
         if not (model_dir / name).exists():
             raise FileNotFoundError(f"{model_dir / name} missing: run `make export-web` first")
     if not tfjs_dir.exists():
         raise FileNotFoundError(f"{tfjs_dir} missing: run `make web-setup` first")
-    app = App(model_dir, TelemetryStore(telemetry_path), tfjs_dir, chat)
+    app = App(model_dir, TelemetryStore.from_env(telemetry_path), tfjs_dir, chat, limits)
     return ThreadingHTTPServer((host, port), partial(Handler, app=app))
 
 
@@ -265,7 +308,9 @@ def main(argv: list[str] | None = None) -> None:
             )
         )
     model_dir = find_web_model(models_root, args.model)
-    server = make_server(model_dir, telemetry, args.host, args.port, chat=chat)
+    server = make_server(
+        model_dir, telemetry, args.host, args.port, chat=chat, limits=Limits.from_env()
+    )
     log.info("Model %s, telemetry -> %s", model_dir.name, telemetry)
     host = "localhost" if args.host == "0.0.0.0" else args.host
     log.info("Open http://%s:%d", host, args.port)

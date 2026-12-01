@@ -300,3 +300,80 @@ def test_dotenv_handles_bom_and_inline_comments(tmp_path, monkeypatch):
     cfg = llm.ChatConfig.from_env()
     assert cfg.api_key == "k1" and cfg.model == "a # b"
     assert "k1" not in repr(cfg)
+
+
+def test_rate_limiter_buckets_and_client_address():
+    from src.serving.limits import Limits, RateLimiter
+
+    now = [0.0]
+    limiter = RateLimiter(per_minute=3, clock=lambda: now[0])
+    assert [limiter.acquire("a") for _ in range(3)] == [0, 0, 0]
+    assert limiter.acquire("a") == pytest.approx(20)  # one token per 20 s
+    assert limiter.acquire("b") == 0  # per client
+    now[0] = 20
+    assert limiter.acquire("a") == 0
+    assert RateLimiter(per_minute=0).acquire("a") == 0  # 0 disables
+
+    direct = Limits()
+    assert direct.client("10.0.0.5", "6.6.6.6") == "10.0.0.5"  # no proxy: header ignored
+    proxied = Limits(trusted_proxies=1)
+    # The client may forge the left part; the proxy appends the real address last.
+    assert proxied.client("10.0.0.5", "6.6.6.6, 203.0.113.7") == "203.0.113.7"
+    assert proxied.client("10.0.0.5", None) == "10.0.0.5"
+    with pytest.raises(ValueError, match="PII_CHAT_PER_MINUTE"):
+        Limits.from_env({"PII_CHAT_PER_MINUTE": "lots"})
+
+
+def test_chat_and_telemetry_are_rate_limited(tmp_path):
+    from src.serving.limits import Limits
+
+    model_dir = tmp_path / "model"
+    model_dir.mkdir()
+    for name in ("model.json", "preprocessing.json"):
+        (model_dir / name).write_text("{}")
+    (tmp_path / "tfjs").mkdir()
+    provider = ThreadingHTTPServer(("127.0.0.1", 0), FakeProvider)
+    threading.Thread(target=provider.serve_forever, daemon=True).start()
+    FakeProvider.requests, FakeProvider.status = [], 200
+    cfg = llm.ChatConfig(api_key="k", url=f"http://127.0.0.1:{provider.server_address[1]}/")
+    limits = Limits(chat_per_minute=2, telemetry_per_minute=1)
+    srv = make_server(
+        model_dir, tmp_path / "e.jsonl", "127.0.0.1", 0, tfjs_dir=tmp_path / "tfjs",
+        chat=cfg, limits=limits,
+    )  # fmt: skip
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{srv.server_address[1]}"
+    try:
+        assert [_chat(url, {"messages": REDACTED})[0] for _ in range(3)] == [200, 200, 429]
+        assert len(FakeProvider.requests) == 2  # the limited request never reached the provider
+        req = urllib.request.Request(
+            url + "/api/telemetry", data=b"{}", headers={"Content-Type": "application/json"}
+        )
+        codes = []
+        for _ in range(2):
+            try:
+                codes.append(urllib.request.urlopen(req).status)
+            except urllib.error.HTTPError as e:
+                codes.append(e.code)
+                retry = e.headers.get("Retry-After")
+        assert codes == [422, 429] and int(retry) >= 1  # the first is invalid but counted
+    finally:
+        for s in (srv, provider):
+            s.shutdown()
+            s.server_close()
+
+
+def test_telemetry_file_is_rotated_and_read_back(tmp_path):
+    from src.monitoring.telemetry import TelemetryStore
+
+    store = TelemetryStore(tmp_path / "events.jsonl", max_bytes=200, backups=2)
+    for i in range(10):
+        store.append({"event": "x", "i": i})
+    kept = [e["i"] for e in store.read()]
+    assert kept == sorted(kept) and kept[-1] == 9 and len(kept) < 10  # oldest dropped
+    assert all(p.stat().st_size <= 200 for p in tmp_path.iterdir())
+    assert sorted(p.name for p in tmp_path.iterdir()) == [
+        "events.jsonl",
+        "events.jsonl.1",
+        "events.jsonl.2",
+    ]
