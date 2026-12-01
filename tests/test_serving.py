@@ -121,7 +121,12 @@ def test_server_serves_app_model_and_health(server):
     assert _get(url + "/vendor/tfjs/tf.fesm.min.js")[0] == 200
     assert _get(url + "/model/model.json")[0] == 200
     status, _, body = _get(url + "/api/health")
-    assert json.loads(body) == {"status": "ok", "model_version": "e2-1234abcd", "chat": False}
+    assert json.loads(body) == {
+        "status": "ok",
+        "model_version": "e2-1234abcd",
+        "chat": False,
+        "models": [],
+    }
 
 
 @pytest.mark.parametrize(

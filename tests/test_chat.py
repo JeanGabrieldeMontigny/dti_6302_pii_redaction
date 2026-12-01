@@ -20,7 +20,8 @@ REDACTED = [{"role": "user", "content": "Email [FIRST_NAME_1] at [EMAIL_1]."}]
     "body, message",
     [
         (b"nope", "invalid JSON"),
-        (json.dumps({"messages": [], "model": "x"}).encode(), "exactly"),
+        (json.dumps({"messages": REDACTED, "temperature": 2}).encode(), "optionally"),
+        (json.dumps({"messages": REDACTED, "model": "openai/o3-pro"}).encode(), "one of"),
         (json.dumps({"messages": []}).encode(), "1 to"),
         (json.dumps({"messages": [{"role": "system", "content": "hi"}]}).encode(), "role"),
         (json.dumps({"messages": [{"role": "user", "content": " "}]}).encode(), "non-empty"),
@@ -377,3 +378,74 @@ def test_telemetry_file_is_rotated_and_read_back(tmp_path):
         "events.jsonl.1",
         "events.jsonl.2",
     ]
+
+
+def test_the_model_can_only_be_chosen_from_the_allowlist():
+    cfg = llm.ChatConfig.from_env(
+        {
+            "OPENROUTER_API_KEY": "k",
+            "OPENROUTER_MODELS": "a/free:free, b/fast:nitro, a/free:free",
+            "OPENROUTER_MODEL": "ignored",
+        }
+    )
+    assert cfg.choices == ("a/free:free", "b/fast:nitro") and cfg.model == "a/free:free"
+    body = json.dumps({"messages": REDACTED, "model": "b/fast:nitro"}).encode()
+    messages, model = llm.parse_chat(body, cfg.choices)
+    assert messages == REDACTED and model == "b/fast:nitro"
+    assert llm.build_payload(cfg, messages, model)["model"] == "b/fast:nitro"
+    assert llm.parse_chat(json.dumps({"messages": REDACTED}).encode(), cfg.choices)[1] is None
+    single = llm.ChatConfig.from_env({"OPENROUTER_API_KEY": "k", "OPENROUTER_MODEL": "m"})
+    assert single.choices == ("m",)
+
+
+def test_reasoning_is_off_unless_mandatory(monkeypatch):
+    cfg = llm.ChatConfig(api_key="k", model="hybrid")
+    assert llm.build_payload(cfg, REDACTED)["reasoning"] == {"enabled": False}
+    on = llm.ChatConfig.from_env({"OPENROUTER_API_KEY": "k", "OPENROUTER_REASONING": "on"})
+    assert "reasoning" not in llm.build_payload(on, REDACTED)
+    with pytest.raises(ValueError, match="OPENROUTER_REASONING"):
+        llm.ChatConfig.from_env({"OPENROUTER_API_KEY": "k", "OPENROUTER_REASONING": "max"})
+    monkeypatch.setattr(llm, "REASONING_MANDATORY", {"gpt-oss"})
+    assert llm.build_payload(cfg, REDACTED, "gpt-oss")["reasoning"] == {"effort": "low"}
+
+
+class MandatoryReasoningProvider(FakeProvider):
+    """Refuses reasoning.enabled=false, like gpt-oss endpoints, then streams normally."""
+
+    def do_POST(self):  # noqa: N802
+        length = int(self.headers["Content-Length"])
+        body = json.loads(self.rfile.read(length))
+        FakeProvider.requests.append({"auth": None, "body": body})
+        if body.get("reasoning") == {"enabled": False}:
+            payload = json.dumps(
+                {"error": {"message": "Reasoning is mandatory for this endpoint."}}
+            ).encode()
+            self.send_response(400)
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+        self.wfile.write(b'data: {"choices": [{"delta": {"content": "ok"}}]}\n\ndata: [DONE]\n\n')
+
+
+def test_mandatory_reasoning_falls_back_to_low_effort_once(monkeypatch):
+    monkeypatch.setattr(llm, "REASONING_MANDATORY", set())
+    provider = ThreadingHTTPServer(("127.0.0.1", 0), MandatoryReasoningProvider)
+    threading.Thread(target=provider.serve_forever, daemon=True).start()
+    FakeProvider.requests = []
+    cfg = llm.ChatConfig(
+        api_key="k", model="gpt-oss", url=f"http://127.0.0.1:{provider.server_address[1]}/"
+    )
+    try:
+        for _ in range(2):
+            with llm.open_stream(cfg, REDACTED) as r:
+                assert list(llm.iter_events(r))[-1] == {"done": True}
+    finally:
+        provider.shutdown()
+        provider.server_close()
+    sent = [req["body"]["reasoning"] for req in FakeProvider.requests]
+    # First call: refused, then low effort. Second call: low effort straight away.
+    assert sent == [{"enabled": False}, {"effort": "low"}, {"effort": "low"}]

@@ -9,11 +9,23 @@ the browser), and streams the reply back as Server-Sent Events.
 Configuration (environment, or a ``.env`` file at the repository root):
 
 - ``OPENROUTER_API_KEY``  required for the chat; without it ``/api/chat`` answers 503
-- ``OPENROUTER_MODEL``    default ``openrouter/free`` (OpenRouter picks a free model)
+- ``OPENROUTER_MODELS``   optional: comma-separated models the user may pick from in the chat
+                          (the first is the default), e.g.
+                          ``nvidia/nemotron-3.5-lightning:free,qwen/qwen3.8-27b:nitro``. The
+                          browser can only choose from this list, never an arbitrary model.
+- ``OPENROUTER_MODEL``    the single model when ``OPENROUTER_MODELS`` is not set; default
+                          ``openrouter/free`` (OpenRouter picks a free model)
 - ``OPENROUTER_PROVIDER`` optional: comma-separated provider endpoints to route to, e.g.
-                          ``cerebras/fp16`` (sent as ``provider.only``); default any provider
+                          ``cerebras/fp16`` (sent as ``provider.only``, for every model);
+                          default any provider. ``:nitro`` on a model instead routes to the
+                          fastest providers without pinning one
 - ``OPENROUTER_ALLOW_FALLBACKS``  ``true`` (default) or ``false``: OpenRouter's
                           ``provider.allow_fallbacks``
+- ``OPENROUTER_REASONING`` ``off`` (default) or ``on``. Off sends ``reasoning: {enabled:
+                          false}``: hybrid models (Qwen 3.8, Nemotron) answer at once instead of
+                          thinking first (Nemotron's first token: 6.6 s -> 2.6 s). Models whose
+                          reasoning is mandatory (gpt-oss) refuse that; they are remembered and
+                          sent ``effort: low`` instead. ``on`` leaves each model's default.
 - ``OPENROUTER_URL``      default the OpenRouter chat completions endpoint (tests override it)
 
 Standard library only, like the rest of the serving path (docker/web.Dockerfile).
@@ -37,6 +49,8 @@ MAX_MESSAGES = 60
 TIMEOUT_S = 120
 RETRY_STATUSES = {429, 502, 503}  # transient (e.g. a pinned provider's rate limit)
 RETRY_DELAY_S = 1.0
+# Models that refused `reasoning: {enabled: false}` ("Reasoning is mandatory"): sent effort low.
+REASONING_MANDATORY: set[str] = set()
 
 SYSTEM_PROMPT = (
     "You are a helpful assistant. For privacy, personal information in the user's messages was "
@@ -77,6 +91,13 @@ class ChatConfig:
     url: str = OPENROUTER_URL
     providers: tuple[str, ...] = ()
     allow_fallbacks: bool | None = None  # None: OpenRouter's default (true)
+    models: tuple[str, ...] = ()  # the models the user may pick; empty: just `model`
+    reasoning_off: bool = True
+
+    @property
+    def choices(self) -> tuple[str, ...]:
+        """The models a chat request may ask for; the first is the default."""
+        return self.models or (self.model,)
 
     @classmethod
     def from_env(cls, env: dict[str, str] | None = None) -> ChatConfig | None:
@@ -85,12 +106,22 @@ class ChatConfig:
         key = env.get("OPENROUTER_API_KEY", "").strip()
         if not key:
             return None
+        reasoning = env.get("OPENROUTER_REASONING", "").strip().lower() or "off"
+        if reasoning not in ("off", "on"):
+            raise ValueError(f"OPENROUTER_REASONING must be off or on, got {reasoning!r}")
         fallbacks = env.get("OPENROUTER_ALLOW_FALLBACKS", "").strip().lower()
         if fallbacks not in ("", "true", "false", "1", "0", "yes", "no"):
             raise ValueError(f"OPENROUTER_ALLOW_FALLBACKS must be true or false, got {fallbacks!r}")
+        models = tuple(
+            dict.fromkeys(
+                m.strip() for m in env.get("OPENROUTER_MODELS", "").split(",") if m.strip()
+            )
+        )
         return cls(
             api_key=key,
-            model=env.get("OPENROUTER_MODEL", "").strip() or DEFAULT_MODEL,
+            model=models[0] if models else env.get("OPENROUTER_MODEL", "").strip() or DEFAULT_MODEL,
+            models=models,
+            reasoning_off=reasoning == "off",
             url=env.get("OPENROUTER_URL", "").strip() or OPENROUTER_URL,
             providers=tuple(
                 p.strip() for p in env.get("OPENROUTER_PROVIDER", "").split(",") if p.strip()
@@ -99,9 +130,10 @@ class ChatConfig:
         )
 
     def describe(self) -> str:
+        models = ", ".join(self.choices)
         if not self.providers:
-            return self.model
-        return f"{self.model} via {', '.join(self.providers)}"
+            return models
+        return f"{models} via {', '.join(self.providers)}"
 
 
 def load_dotenv(path: Path) -> None:
@@ -121,16 +153,22 @@ def load_dotenv(path: Path) -> None:
         os.environ.setdefault(key.strip(), value)
 
 
-def parse_chat(body: bytes) -> list[dict[str, str]]:
-    """Validate a chat request: ``{"messages": [{"role": "user"|"assistant", "content": str}]}``,
-    ending with a user message. Unknown fields are rejected, and so are system messages: the
-    system prompt is the server's."""
+def parse_chat(
+    body: bytes, models: tuple[str, ...] = ()
+) -> tuple[list[dict[str, str]], str | None]:
+    """Validate a chat request: ``{"messages": [{"role": "user"|"assistant", "content": str}],
+    "model": str}`` (``model`` optional, and only one of ``models``), ending with a user
+    message. Unknown fields are rejected, and so are system messages: the system prompt is the
+    server's. Returns the messages and the chosen model (None: the default)."""
     try:
         data = json.loads(body)
     except (ValueError, UnicodeDecodeError) as exc:
         raise ChatError(422, f"invalid JSON: {exc}") from None
-    if not isinstance(data, dict) or set(data) != {"messages"}:
-        raise ChatError(422, 'expected exactly {"messages": [...]}')
+    if not isinstance(data, dict) or "messages" not in data or set(data) - {"messages", "model"}:
+        raise ChatError(422, 'expected {"messages": [...]} and optionally "model"')
+    model = data.get("model")
+    if model is not None and model not in models:
+        raise ChatError(422, f"model must be one of: {', '.join(models) or '(none)'}")
     messages = data["messages"]
     if not isinstance(messages, list) or not 0 < len(messages) <= MAX_MESSAGES:
         raise ChatError(422, f"messages must be a list of 1 to {MAX_MESSAGES} items")
@@ -143,15 +181,21 @@ def parse_chat(body: bytes) -> list[dict[str, str]]:
             raise ChatError(422, f"message {i}: content must be a non-empty string")
     if messages[-1]["role"] != "user":
         raise ChatError(422, "the last message must be from the user")
-    return messages
+    return messages, model
 
 
-def build_payload(cfg: ChatConfig, messages: list[dict[str, str]]) -> dict:
+def build_payload(
+    cfg: ChatConfig, messages: list[dict[str, str]], model: str | None = None
+) -> dict:
+    model = model or cfg.model
     payload = {
-        "model": cfg.model,
+        "model": model,
         "messages": [{"role": "system", "content": SYSTEM_PROMPT}, *messages],
         "stream": True,
     }
+    if cfg.reasoning_off:
+        mandatory = model in REASONING_MANDATORY
+        payload["reasoning"] = {"effort": "low"} if mandatory else {"enabled": False}
     provider = {}
     if cfg.providers:
         provider["only"] = list(cfg.providers)
@@ -162,12 +206,16 @@ def build_payload(cfg: ChatConfig, messages: list[dict[str, str]]) -> dict:
     return payload
 
 
-def open_stream(cfg: ChatConfig, messages: list[dict[str, str]], retries: int = 1):
+def open_stream(
+    cfg: ChatConfig, messages: list[dict[str, str]], retries: int = 1, model: str | None = None
+):
     """Start a streamed completion; returns the open HTTP response (an SSE stream).
     Transient errors are retried before anything is streamed, so a retry never duplicates
     text the browser has already shown."""
-    body = json.dumps(build_payload(cfg, messages)).encode()
-    for attempt in range(retries + 1):
+    model = model or cfg.model
+    body = json.dumps(build_payload(cfg, messages, model)).encode()
+    attempt = 0
+    while True:
         req = urllib.request.Request(
             cfg.url,
             data=body,
@@ -182,16 +230,26 @@ def open_stream(cfg: ChatConfig, messages: list[dict[str, str]], retries: int = 
         try:
             return urllib.request.urlopen(req, timeout=TIMEOUT_S)
         except urllib.error.HTTPError as exc:
+            detail = _provider_message(exc)
+            if (
+                exc.code == 400
+                and cfg.reasoning_off
+                and model not in REASONING_MANDATORY
+                and "reasoning is mandatory" in detail.lower()
+            ):  # this model always reasons: ask for as little as possible, from now on
+                REASONING_MANDATORY.add(model)
+                body = json.dumps(build_payload(cfg, messages, model)).encode()
+                continue
             if exc.code in RETRY_STATUSES and attempt < retries:
+                attempt += 1
                 time.sleep(RETRY_DELAY_S)
                 continue
-            message = f"LLM provider answered {exc.code}: {_provider_message(exc)}"
+            message = f"LLM provider answered {exc.code}: {detail}"
             raise ChatError(502, message, f"provider_http_{exc.code}") from None
         except (urllib.error.URLError, TimeoutError) as exc:
             raise ChatError(
                 502, f"LLM provider unreachable: {exc}", "provider_unreachable"
             ) from None
-    raise AssertionError("unreachable")
 
 
 def _provider_message(exc: urllib.error.HTTPError) -> str:

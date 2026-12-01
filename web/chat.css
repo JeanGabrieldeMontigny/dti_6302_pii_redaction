@@ -76,6 +76,10 @@ h1 { margin: 0; font-size: 1.15rem; }
 .view-toggle button { border: 0; background: transparent; min-height: 36px; font-size: 0.88rem; border-radius: 8px; white-space: nowrap; }
 .view-toggle button[aria-checked="true"] { background: var(--accent); color: var(--accent-ink); font-weight: 600; }
 
+.llm-picker {
+  font: inherit; font-size: 0.85rem; min-height: 36px; max-width: 100%; padding: 0.25rem 0.5rem;
+  border: 1px solid var(--line); border-radius: 10px; background: var(--bg); color: var(--ink);
+}
 .status { font-size: 0.78rem; padding: 0.3rem 0.6rem; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .status.ready { color: var(--ok); border-color: var(--ok); }
 .status.failed { color: var(--error); border-color: var(--error); }

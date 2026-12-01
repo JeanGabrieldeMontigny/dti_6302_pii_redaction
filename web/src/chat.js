@@ -49,6 +49,7 @@ const el = {
   perfSummary: $("perf-summary"),
   telemetry: $("telemetry-json"),
   footer: $("footer-model"),
+  picker: $("llm-picker"),
   newChat: $("new-chat"),
 };
 
@@ -380,7 +381,7 @@ async function send() {
     const res = await fetch("/api/chat", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ messages: history }),
+      body: JSON.stringify(el.picker.value ? { messages: history, model: el.picker.value } : { messages: history }),
       signal: abort.signal,
     });
     if (!res.ok) {
@@ -470,6 +471,46 @@ function setView(view) {
   renderAll();
 }
 
+// --- LLM picker: the server's allowlist (OPENROUTER_MODELS); the choice is remembered ---------
+
+const PICKER_KEY = "chat-llm";
+
+// "qwen/qwen3.8-27b:nitro" -> "Qwen3.8 27B · fast"; "…:free" -> "… · free".
+function modelLabel(id) {
+  const [path, variant] = id.split(":");
+  const name = (path.split("/").pop() ?? path)
+    .split("-")
+    .map((w) => ({ gpt: "GPT", oss: "OSS" })[w] ?? (/^\d+(\.\d+)?[bm]$/i.test(w) ? w.toUpperCase() : w.charAt(0).toUpperCase() + w.slice(1)))
+    .join(" ");
+  const tag = { free: "free", nitro: "fast" }[variant];
+  return tag ? `${name} · ${tag}` : name;
+}
+
+function setUpPicker(models) {
+  if (models.length < 2) return; // nothing to choose: the server's default is used
+  el.picker.innerHTML = models
+    .map((m) => `<option value="${escapeHtml(m)}">${escapeHtml(modelLabel(m))}</option>`)
+    .join("");
+  let saved = null;
+  try {
+    saved = localStorage.getItem(PICKER_KEY);
+  } catch {
+    // storage blocked (private mode): the default is fine
+  }
+  if (saved && models.includes(saved)) el.picker.value = saved;
+  el.picker.title = el.picker.value;
+  el.picker.hidden = false;
+}
+
+el.picker.addEventListener("change", () => {
+  el.picker.title = el.picker.value;
+  try {
+    localStorage.setItem(PICKER_KEY, el.picker.value);
+  } catch {
+    // not remembered, still used for this page
+  }
+});
+
 // --- Start ----------------------------------------------------------------------------------
 
 async function init() {
@@ -493,6 +534,7 @@ async function init() {
     el.footer.textContent = `Redaction model ${redactor.modelVersion}, threshold ${redactor.threshold}${redactor.wordSnap ? " + whole words" : ""}.`;
     renderPerf();
     const health = await fetch("/api/health").then((r) => r.json()).catch(() => ({}));
+    setUpPicker(health.models ?? []);
     if (health.chat === false) showBanner("Chat is disabled on the server: set OPENROUTER_API_KEY in .env and restart `make serve`.");
     updatePreview();
   } catch (err) {

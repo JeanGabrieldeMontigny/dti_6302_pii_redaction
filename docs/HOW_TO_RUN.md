@@ -513,8 +513,18 @@ make serve MODEL=e2            # → http://localhost:8000/chat
   (*New chat* or a reload forgets it).
 - *Performance* shows the TF.js backend, model load time and redaction latency (last, median,
   p95), plus LLM time to first token. `?backend=cpu` forces the CPU backend for comparison.
-- `OPENROUTER_MODEL` picks another model (default `openrouter/free`, which routes to a currently
-  available free model). `OPENROUTER_PROVIDER` pins provider endpoints (e.g.
+- **Model picker:** `OPENROUTER_MODELS` lists the models users may pick in the header (first =
+  default; the choice is remembered in the browser), e.g.
+  `nvidia/nemotron-3.5-lightning:free,qwen/qwen3.8-27b:nitro`. The server only accepts models
+  from this list. `:nitro` routes to the fastest providers without pinning one. Measured on
+  1 Dec 2026 through the proxy: Qwen 3.8 nitro ~0.4 s to first token, gpt-oss-120b nitro
+  (Cerebras, ~850 tok/s) ~0.4 s, Llama 3.3 70B nitro (Groq, ~200 tok/s) ~0.35 s, Nemotron free
+  ~2.6 s.
+- **Reasoning off** (`OPENROUTER_REASONING`, default `off`): every request asks the model not to
+  think first, which cut Nemotron's first token from 6.6 s to 2.6 s. Models that must reason
+  (gpt-oss) refuse; the server then remembers them and asks for low effort instead.
+- `OPENROUTER_MODEL` sets a single model instead of a list (default `openrouter/free`, which
+  routes to a currently available free model). `OPENROUTER_PROVIDER` pins provider endpoints (e.g.
   `OPENROUTER_MODEL=qwen/qwen3.8-27b` + `OPENROUTER_PROVIDER=cerebras/fp16`, sent as
   `provider.only`; `OPENROUTER_ALLOW_FALLBACKS`, default `true`). The reply's caption shows the
   model and provider that answered. Without a key, `/chat` loads but says the chat is disabled.

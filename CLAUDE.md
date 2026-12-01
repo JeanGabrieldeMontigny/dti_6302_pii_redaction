@@ -99,6 +99,9 @@ exist on every machine.
   placeholders (`[LAST_NAME_1]`) via `web/src/vault.js`, mapping kept only in the page; the
   server's `/api/chat` (`src/serving/llm.py`, stdlib) adds the system prompt + OpenRouter key
   from `.env` and re-streams SSE. Mobile-first layout (phone latency tests: `HOST=0.0.0.0`).
+  LLM picker: server allowlist `OPENROUTER_MODELS` (browser may only choose from it).
+  Reasoning is off by default (`reasoning.enabled=false`); models where it is mandatory
+  (gpt-oss: HTTP 400) are remembered and sent `effort: low`.
 - **Azure** (`scripts/azure_deploy.py`, `make azure-deploy`): Container Apps, open access with
   per-client rate limits (`src/serving/limits.py`; behind Azure's proxy the client is the last
   `X-Forwarded-For` entry), model baked into the image (`deploy` target), telemetry on an Azure

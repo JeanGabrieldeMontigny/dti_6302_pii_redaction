@@ -144,6 +144,7 @@ class Handler(BaseHTTPRequestHandler):
                     "status": "ok",
                     "model_version": self.app.model_version,
                     "chat": self.app.chat is not None,
+                    "models": list(self.app.chat.choices) if self.app.chat else [],
                 },
             )
         file = self.app.resolve(self.path)
@@ -210,8 +211,8 @@ class Handler(BaseHTTPRequestHandler):
         if length is None:
             return
         try:
-            messages = llm.parse_chat(self.rfile.read(length))
-            upstream = llm.open_stream(self.app.chat, messages)
+            messages, model = llm.parse_chat(self.rfile.read(length), self.app.chat.choices)
+            upstream = llm.open_stream(self.app.chat, messages, model=model)
         except llm.ChatError as exc:
             log.warning("chat request failed: %s", exc.log_line)
             return self._json(HTTPStatus(exc.status), {"error": str(exc)})
