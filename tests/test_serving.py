@@ -121,7 +121,7 @@ def test_server_serves_app_model_and_health(server):
     assert _get(url + "/vendor/tfjs/tf.fesm.min.js")[0] == 200
     assert _get(url + "/model/model.json")[0] == 200
     status, _, body = _get(url + "/api/health")
-    assert json.loads(body) == {"status": "ok", "model_version": "e2-1234abcd"}
+    assert json.loads(body) == {"status": "ok", "model_version": "e2-1234abcd", "chat": False}
 
 
 @pytest.mark.parametrize(
@@ -221,7 +221,8 @@ def test_web_image_files_are_enough_without_packages(tmp_path):
         "    server.Path(sys.argv[2]), '127.0.0.1', 0)\n"
         "threading.Thread(target=srv.serve_forever, daemon=True).start()\n"
         "base = 'http://127.0.0.1:%d' % srv.server_address[1]\n"
-        "for path in ('/', '/app.css', '/src/app.js', '/src/redactor.js',\n"
+        "for path in ('/', '/app.css', '/src/app.js', '/src/redactor.js', '/chat', '/chat.css',\n"
+        "             '/src/chat.js', '/src/vault.js',\n"
         "             '/vendor/tfjs/tf.fesm.min.js', '/model/model.json'):\n"
         "    assert urllib.request.urlopen(base + path).status == 200, path\n"
         "print(json.load(urllib.request.urlopen(base + '/api/health'))['model_version'])\n"

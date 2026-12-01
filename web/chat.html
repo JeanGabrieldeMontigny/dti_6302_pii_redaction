@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#1c2026" media="(prefers-color-scheme: dark)" />
+    <title>PII Redaction: private chat</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="/chat.css" />
+    <script type="module" src="/src/chat.js"></script>
+    <script nomodule>
+      document.addEventListener("DOMContentLoaded", function () {
+        var s = document.getElementById("model-status");
+        s.textContent = "This browser is too old (no JavaScript modules)";
+        s.className = "status failed";
+      });
+    </script>
+  </head>
+  <body>
+    <header class="top">
+      <div class="brand">
+        <h1>Private chat</h1>
+        <p class="tagline">Detected PII is replaced on this device before the LLM sees it, and restored in its reply. Check <em>Sent as</em> before sending.</p>
+      </div>
+      <div class="top-right">
+        <div class="view-toggle" role="radiogroup" aria-label="Whose view">
+          <button type="button" role="radio" aria-checked="true" data-view="user">You see</button>
+          <button type="button" role="radio" aria-checked="false" data-view="provider">Provider sees</button>
+        </div>
+        <div id="model-status" class="status loading">Loading model…</div>
+      </div>
+    </header>
+
+    <div class="layout">
+      <main class="chat" aria-label="Conversation">
+        <div id="banner" class="banner" role="alert" hidden></div>
+        <ol id="transcript" class="transcript" aria-live="polite">
+          <li class="empty" id="empty">
+            <p><strong>Try a prompt with personal information.</strong> Toggle <em>Provider sees</em> to
+              check what actually left this device.</p>
+            <div class="samples" role="group" aria-label="Sample prompts">
+              <button type="button" data-sample="email">Draft an email</button>
+              <button type="button" data-sample="support">Support ticket</button>
+              <button type="button" data-sample="medical">Medical note</button>
+              <button type="button" data-sample="french">Français (drift)</button>
+            </div>
+          </li>
+        </ol>
+
+        <form id="composer" class="composer" autocomplete="off">
+          <div id="preview" class="preview" hidden>
+            <span class="preview-label">Sent as</span>
+            <span id="preview-text"></span>
+          </div>
+          <div class="composer-row">
+            <textarea id="prompt" rows="1" spellcheck="false" enterkeyhint="send"
+              placeholder="Message (PII stays on this device)" aria-label="Message"></textarea>
+            <button id="send" type="submit" class="primary" disabled aria-label="Send">Send</button>
+          </div>
+          <div id="composer-meta" class="composer-meta"></div>
+        </form>
+      </main>
+
+      <aside class="side">
+        <details id="vault-panel" class="panel">
+          <summary>
+            <span>Placeholder vault</span>
+            <span id="vault-count" class="count">0</span>
+          </summary>
+          <p class="muted">Stays in this browser tab. The provider only ever sees the left column. Tap <span class="x-hint">×</span> on a value that isn't personal (e.g. "Bonjour") to send it as typed from now on.</p>
+          <table class="vault">
+            <thead><tr><th>Placeholder</th><th>Real value</th><th><span class="visually-hidden">Action</span></th></tr></thead>
+            <tbody id="vault-rows"></tbody>
+          </table>
+        </details>
+
+        <details class="panel">
+          <summary><span>Performance</span><span id="perf-summary" class="count"></span></summary>
+          <dl id="perf" class="perf"></dl>
+        </details>
+
+        <details class="panel">
+          <summary><span>Telemetry (no text)</span></summary>
+          <pre id="telemetry-json">Nothing sent yet.</pre>
+        </details>
+
+        <div class="side-actions">
+          <button id="new-chat" type="button">New chat</button>
+          <a href="/">Redaction demo</a>
+        </div>
+        <p id="footer-model" class="muted small"></p>
+      </aside>
+    </div>
+  </body>
+</html>

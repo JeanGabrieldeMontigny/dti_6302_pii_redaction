@@ -118,7 +118,7 @@ $Tasks = [ordered]@{
             if ($Model) { $exportArgs += @("--model", $Model) }
             if ($Decode) { $exportArgs += @("--decode", $Decode) }
             Invoke-Native "uv" $exportArgs })
-    "serve"               = @("Web app on http://localhost:8000 with the exported -Model (export-web first)", {
+    "serve"               = @("Web app on http://localhost:8000 (+ /chat) with the exported -Model; `$env:PII_HOST=0.0.0.0 for phones", {
             $serveArgs = @("run", "python", "-m", "src.serving.server")
             if ($Model) { $serveArgs += @("--model", $Model) }
             Invoke-Native "uv" $serveArgs })

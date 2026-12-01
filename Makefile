@@ -97,8 +97,8 @@ evaluate:  ## Evaluate MODEL (regex_baseline | version | experiment) on SPLIT (v
 promote:  ## Register MODEL in the MLflow registry as pii-redactor@champion (DECODE=best: tuned decoding)
 	$(RUN) promote $(if $(MODEL),--model $(MODEL)) $(if $(DECODE),--decode $(DECODE))
 
-serve:  ## Web app on http://localhost:8000 with the exported MODEL (make export-web first)
-	uv run python -m src.serving.server $(if $(MODEL),--model $(MODEL)) $(if $(PORT),--port $(PORT))
+serve:  ## Web app on http://localhost:8000 (+ /chat) with the exported MODEL; HOST=0.0.0.0 for phones on the LAN
+	uv run python -m src.serving.server $(if $(MODEL),--model $(MODEL)) $(if $(PORT),--port $(PORT)) $(if $(HOST),--host $(HOST))
 
 monitor:  ## Monitoring report over the web app's telemetry -> reports/monitoring/live.*
 	uv run python -m src.monitoring.report

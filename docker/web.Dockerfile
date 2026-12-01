@@ -39,9 +39,9 @@ RUN useradd --create-home --uid 10001 app \
 COPY src/__init__.py src/
 COPY src/data/__init__.py src/data/schema.py src/data/
 COPY src/monitoring/__init__.py src/monitoring/telemetry.py src/monitoring/
-COPY src/serving/__init__.py src/serving/server.py src/serving/
+COPY src/serving/__init__.py src/serving/server.py src/serving/llm.py src/serving/
 # Web app (plain ES modules, no build step) and the one TF.js bundle it imports.
-COPY web/index.html web/app.css web/
+COPY web/index.html web/app.css web/chat.html web/chat.css web/
 COPY web/src web/src
 COPY --from=tfjs /build/node_modules/@tensorflow/tfjs/dist/tf.fesm.min.js web/node_modules/@tensorflow/tfjs/dist/
 
