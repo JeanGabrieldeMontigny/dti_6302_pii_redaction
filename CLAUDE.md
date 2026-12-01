@@ -95,6 +95,11 @@ exist on every machine.
   new Latin-alphabet languages.
 - **Architecture diagram:** Mermaid source in README (Architecture). `reports/figures/architecture.png`
   is a render of it (mermaid 11 in headless Chromium): re-render after editing the diagram.
+- **Chat demo** (`/chat`, branch `demo-chat`): `web/chat.html` + `web/src/chat.js`; numbered
+  placeholders (`[LAST_NAME_1]`) via `web/src/vault.js`, mapping kept only in the page; the
+  server's `/api/chat` (`src/serving/llm.py`, stdlib) adds the system prompt + OpenRouter key
+  from `.env` and re-streams SSE. Mobile-first layout (phone latency tests: `HOST=0.0.0.0`).
+  Azure deployment is the later goal.
 - **Web app in Docker:** `docker/web.Dockerfile` (compose service `web`, profile `web`;
   `make web-docker-up MODEL=...`). No Python packages: anything the serving path imports must
   be COPY'd explicitly, and `test_web_image_files_are_enough_without_packages` enforces it.

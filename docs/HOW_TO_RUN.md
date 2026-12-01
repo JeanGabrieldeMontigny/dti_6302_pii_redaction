@@ -489,6 +489,54 @@ It loads the page, redacts and sends a sample, and checks that the telemetry was
 contains none of the prompt. `make test` runs the same check on a small model when Chromium is
 installed, and CI always does.
 
+### The chat demo: `/chat`
+
+A real LLM conversation (through [OpenRouter](https://openrouter.ai), a free model by default)
+where the provider only ever sees placeholders.
+
+```bash
+cp .env.example .env           # then paste your key: OPENROUTER_API_KEY=sk-or-...
+make serve MODEL=e2            # → http://localhost:8000/chat
+```
+
+- Each message is redacted in the browser, and every PII value becomes a **numbered
+  placeholder**: `Marie Tremblay` → `[FIRST_NAME_1] [LAST_NAME_1]`. The same value keeps the same
+  placeholder for the whole conversation, so the LLM can tell people apart and refer back to
+  them. A value replaced once is also replaced later even where the model misses it, wholly or
+  in part (`web/src/vault.js`). This is a safety net, not a guarantee: a value the model never
+  detects is sent as typed (validation recall is ~0.985), so check *Sent as* before sending.
+- The server (`src/serving/llm.py`) adds a system prompt telling the LLM to write placeholders
+  back verbatim, adds the API key (the browser never sees it) and streams the reply. The browser
+  swaps the placeholders back to the real values (highlighted green).
+- **You see / Provider sees** toggles between the real conversation and exactly what was sent
+  and received. The *Placeholder vault* lists placeholder → value; it lives only in the page
+  (*New chat* or a reload forgets it).
+- *Performance* shows the TF.js backend, model load time and redaction latency (last, median,
+  p95), plus LLM time to first token. `?backend=cpu` forces the CPU backend for comparison.
+- `OPENROUTER_MODEL` picks another model (default `openrouter/free`, which routes to a currently
+  available free model). `OPENROUTER_PROVIDER` pins provider endpoints (e.g.
+  `OPENROUTER_MODEL=qwen/qwen3.8-27b` + `OPENROUTER_PROVIDER=cerebras/fp16`, sent as
+  `provider.only`; `OPENROUTER_ALLOW_FALLBACKS`, default `true`). The reply's caption shows the
+  model and provider that answered. Without a key, `/chat` loads but says the chat is disabled.
+
+**On a phone** (same Wi-Fi as the computer):
+
+```bash
+make serve MODEL=e2 HOST=0.0.0.0     # Windows: $env:PII_HOST="0.0.0.0"; scripts\run.cmd serve -Model e2
+ipconfig getifaddr en0               # macOS: the computer's LAN address (Windows: ipconfig)
+```
+
+Then open `http://<that address>:8000/chat` on the phone. macOS may ask to allow incoming
+connections for Python. Anyone on the network can use the chat (and your key's quota) while it
+runs this way.
+
+Phone-sized smoke test (`--strict` needs a trained model: checks nothing leaks and the reply is
+restored):
+
+```bash
+node web/scripts/chat_smoke.mjs http://127.0.0.1:8000 --strict --screenshots .
+```
+
 ### Browser latency: `latency`
 
 The operational success metric is the p95 time to redact a prompt in the browser (target 500 ms).
