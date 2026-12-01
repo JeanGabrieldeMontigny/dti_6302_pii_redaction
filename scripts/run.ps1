@@ -25,6 +25,7 @@ param(
     [string] $Model,
     [string] $Split,
     [string] $Decode,
+    [string] $MinReplicas,
     [switch] $WordSnap
 )
 
@@ -126,6 +127,15 @@ $Tasks = [ordered]@{
             Invoke-Native "uv" $serveArgs })
     "monitor"             = @("Monitoring report over the web app's telemetry", {
             Invoke-Native "uv" @("run", "python", "-m", "src.monitoring.report") })
+    "diagram"             = @("Re-render reports/figures/architecture.png from the README's Mermaid diagram", {
+            Invoke-Native "node" @("web/scripts/render_diagram.mjs", "README.md", "reports/figures/architecture.png") })
+    "azure-deploy"        = @("Deploy the web app to Azure Container Apps with -Model baked in (-MinReplicas 1 on demo day)", {
+            $azArgs = @("run", "python", "scripts/azure_deploy.py", "deploy")
+            if ($Model) { $azArgs += @("--model", $Model) }
+            if ($MinReplicas) { $azArgs += @("--min-replicas", $MinReplicas) }
+            Invoke-Native "uv" $azArgs })
+    "azure-telemetry"     = @("Download the deployed app's telemetry to artifacts/telemetry/azure/", {
+            Invoke-Native "uv" @("run", "python", "scripts/azure_deploy.py", "telemetry") })
     "monitor-simulate"    = @("Simulated production week (normal, drift, latency) with -Model", {
             $simArgs = @("run", "python", "-m", "src.monitoring.simulate")
             if ($Model) { $simArgs += @("--model", $Model) }

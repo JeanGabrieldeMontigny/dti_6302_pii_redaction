@@ -10,7 +10,7 @@ AIRFLOW_ENV := AIRFLOW_HOME=$(CURDIR)/.airflow \
 DAG_ID := pii_redaction_pipeline
 
 .PHONY: help setup lint format test data validate baseline pipeline airflow airflow-run mlflow \
-	train experiments evaluate serve monitor clean docker-build docker-train status decode-sweep \
+	train experiments evaluate serve monitor airflow-report diagram clean docker-build docker-train status decode-sweep \
 	epoch-history compare promote fetch-model redact hooks train-gpu \
 	airflow-docker-up airflow-docker-run airflow-docker-logs airflow-docker-down \
 	azure-deploy azure-telemetry
@@ -54,6 +54,12 @@ airflow-run:  ## Run the DAG once in-process via `airflow dags test` (no schedul
 	$(AIRFLOW_ENV) uv run airflow db migrate >/dev/null
 	$(AIRFLOW_ENV) uv run airflow dags reserialize >/dev/null
 	$(AIRFLOW_ENV) uv run airflow dags test $(DAG_ID) -c '{"config": "$(CONFIG)"}'
+
+diagram:  ## Re-render reports/figures/architecture.png from the README's Mermaid diagram
+	node web/scripts/render_diagram.mjs README.md reports/figures/architecture.png
+
+airflow-report:  ## reports/pipeline/airflow_run.md: tasks, retries and outputs of the latest airflow-run
+	uv run python -m pipelines.run_report
 
 mlflow:  ## Open the MLflow UI on http://localhost:5000
 	uv run mlflow ui --backend-store-uri sqlite:///mlflow.db --port 5000
