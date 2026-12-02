@@ -1,0 +1,19 @@
+{
+  "name": "pii-redaction-web",
+  "private": true,
+  "description": "In-browser PII redaction: TF.js inference and the training-serving parity check.",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "parity": "node scripts/parity.mjs",
+    "e2e-parity": "node scripts/e2e_parity.mjs"
+  },
+  "dependencies": {
+    "@tensorflow/tfjs": "^4.22.0"
+  },
+  "devDependencies": {
+    "playwright": "^1.65.1"
+  }
+}

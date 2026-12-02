@@ -1,0 +1,30 @@
+{
+  "n_docs": 9915,
+  "n_entities": 81770,
+  "detection_recall": 0.5593738534915006,
+  "char_precision": 0.9412582318750093,
+  "char_recall": 0.8090762723776179,
+  "type_macro_f1": 0.6017662391023626,
+  "type_accuracy": 0.7836904241364233,
+  "ms_per_doc": 0.9681724785681273,
+  "run_id": "26f5c4c1934c4790957e8dd37d5f08a5",
+  "tracking_uri": "sqlite:///mlflow.db",
+  "data_version": "658e29cded93",
+  "model_version": "e1_small_cnn_subset-26f5c4c1",
+  "n_params": 61903,
+  "model_size_bytes": 783523,
+  "train_seconds": 109.86337416600145,
+  "epochs_run": 3,
+  "best_epoch": 3,
+  "decode_sweep_best": {
+    "threshold": 0.5,
+    "word_snap": true,
+    "detection_recall": 0.7795524030818148,
+    "char_precision": 0.8743453758082695
+  },
+  "git_commit": "4c4ed25",
+  "git_dirty": "false",
+  "model_family": "keras",
+  "eval_split": "validation",
+  "hardware": "cpu"
+}

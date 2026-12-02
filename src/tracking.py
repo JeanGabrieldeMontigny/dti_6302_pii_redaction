@@ -18,18 +18,44 @@ def _git(*args: str) -> str | None:
         return None
 
 
+# Generated evidence (reports/) is written by every run and never read by training, so changes
+# there do not make a run irreproducible: they are recorded separately (git_dirty_reports).
+OUTPUT_DIRS = ("reports",)
+
+
 def git_info() -> dict[str, str]:
-    """Commit plus whether tracked files differ from it (a dirty run is not reproducible)."""
-    commit = _git("rev-parse", "--short", "HEAD") or "unknown"
-    status = _git("status", "--porcelain", "--untracked-files=no")
+    """Commit plus whether tracked files differ from it (a dirty run is not reproducible).
+
+    ``git_dirty`` ignores generated reports (``OUTPUT_DIRS``): a run started right after another
+    run wrote its reports is still reproducible from the commit. ``git_dirty_reports`` says
+    whether reports differed. Without git (e.g. inside the pipeline Docker image, which has no
+    ``.git``), fall back to the ``GIT_COMMIT`` / ``GIT_DIRTY`` environment variables baked in at
+    image build time.
+    """
+    commit = _git("rev-parse", "--short", "HEAD")
+    if commit is None:
+        return {
+            "git_commit": os.environ.get("GIT_COMMIT") or "unknown",
+            "git_dirty": os.environ.get("GIT_DIRTY") or "unknown",
+        }
+    excludes = [f":(exclude){d}" for d in OUTPUT_DIRS]
+    code = _git("status", "--porcelain", "--untracked-files=no", "--", ".", *excludes)
+    outputs = _git("status", "--porcelain", "--untracked-files=no", "--", *OUTPUT_DIRS)
     return {
         "git_commit": commit,
-        "git_dirty": "unknown" if status is None else str(bool(status)).lower(),
+        "git_dirty": "unknown" if code is None else str(bool(code)).lower(),
+        "git_dirty_reports": "unknown" if outputs is None else str(bool(outputs)).lower(),
     }
 
 
 @contextmanager
-def start_run(cfg: dict, run_name: str, tags: dict | None = None):
+def start_run(cfg: dict, run_name: str, tags: dict | None = None, run_id: str | None = None):
+    """Start a new MLflow run, or reopen ``run_id`` (resumed training, post-hoc analysis).
+
+    New runs get lineage tags (git commit, dirty flag, Airflow run). A reopened run keeps the
+    lineage it was created with, so later work never rewrites where a result came from; callers
+    record their own provenance tags instead (e.g. ``resumed_at_commit``).
+    """
     import mlflow
 
     tracking = cfg["tracking"]
@@ -39,6 +65,13 @@ def start_run(cfg: dict, run_name: str, tags: dict | None = None):
         location = resolve_path(tracking.get("artifact_location", "mlartifacts"))
         mlflow.create_experiment(name, artifact_location=location.as_uri())
     mlflow.set_experiment(name)
+
+    if run_id:
+        with mlflow.start_run(run_id=run_id) as run:
+            if tags:
+                mlflow.set_tags(tags)
+            yield run
+        return
 
     lineage = git_info()
     if airflow_run := os.environ.get("AIRFLOW_CTX_DAG_RUN_ID"):

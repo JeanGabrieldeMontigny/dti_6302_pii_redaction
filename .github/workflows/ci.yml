@@ -1,12 +1,25 @@
 name: CI
 
+# Pull requests: lint + fast tests (everything except the `web` tests), for quick feedback.
+# Merges to main (and manual runs): the same, then the full web suite (TF.js parity with Keras and
+# Python, the headless-browser smoke test) and the web Docker image (build, health check, browser
+# smoke test against the container, telemetry on the host).
 on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
 
 jobs:
   lint-and-test:
+    name: Lint + fast tests
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -17,5 +30,49 @@ jobs:
         run: uv sync --locked
       - name: Lint
         run: make lint
-      - name: Test
-        run: make test
+      - name: Fast tests (pytest -m "not web")
+        run: make test-fast
+
+  web-and-docker:
+    name: Web parity, browser and Docker image
+    if: github.event_name != 'pull_request'
+    needs: lint-and-test
+    runs-on: ubuntu-latest
+    env:
+      REQUIRE_WEB_TESTS: "1" # the web tests must run here, never skip
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - name: Install
+        run: uv sync --locked
+      # Node.js + TF.js for the parity tests; headless Chromium for the browser smoke tests.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Install web dependencies
+        run: npm ci --prefix web
+      - name: Install Chromium
+        run: cd web && npx playwright install --with-deps chromium
+
+      - name: Web tests (TF.js parity, browser redactor, browser smoke)
+        run: uv run pytest -m web
+
+      # CI has no trained model: a tiny exported bundle checks the deployment, not quality.
+      - name: Build and start the web image
+        run: |
+          uv run python -m tests.make_tiny_web_model artifacts/web_models
+          mkdir -p artifacts/telemetry && chmod a+w artifacts/telemetry  # container uid 10001
+          GIT_COMMIT=${GITHUB_SHA::7} docker compose --profile web up -d --build --wait --wait-timeout 120 web
+      - name: Health check
+        run: curl -fsS http://localhost:8000/api/health
+      - name: Browser smoke test against the container
+        run: node web/scripts/browser_smoke.mjs http://localhost:8000
+      - name: Telemetry reached the host
+        run: test -s artifacts/telemetry/events.jsonl && tail -n 1 artifacts/telemetry/events.jsonl
+      - name: Container logs
+        if: always()
+        run: docker compose --profile web logs web

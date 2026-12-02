@@ -1,0 +1,81 @@
+# Local services. Start with `docker compose up -d --build airflow` (or `make airflow-docker-up`,
+# or `scripts\run.cmd airflow-docker-up` on Windows).
+#
+#   Airflow UI          http://localhost:8080   (no login: local use only)
+#   MLflow UI (Docker)  http://localhost:5001   (runs made inside the container)
+#   Web app             http://localhost:8000   (profile `web`: make web-docker-up MODEL=e2)
+services:
+  airflow:
+    build:
+      context: .
+      dockerfile: docker/airflow.Dockerfile
+    image: pii-redaction-airflow
+    ports:
+      - "8080:8080"
+      - "5001:5001"
+    volumes:
+      - .:/app                    # repository: code, DAGs, configs and data/ shared with the host
+      - airflow-state:/state      # Airflow DB + logs, container MLflow, models and reports
+    environment:
+      AIRFLOW_HOME: /state/airflow
+      AIRFLOW__CORE__DAGS_FOLDER: /app/pipelines/dags
+      AIRFLOW__CORE__LOAD_EXAMPLES: "False"
+      # Local demo: every visitor is admin, no password. Never expose this port publicly.
+      AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_ALL_ADMINS: "True"
+      PII_CONFIG_OVERRIDES: configs/docker_overrides.yaml
+      MLFLOW_DISABLE_AGENT_HINT: "1"
+      TF_CPP_MIN_LOG_LEVEL: "2"
+      GIT_PYTHON_REFRESH: quiet
+
+  # GPU training (NVIDIA only). Not started by `docker compose up`; run one training with
+  #   docker compose run --rm trainer-gpu train --config configs/experiments/<name>.yaml
+  # (or `make train-gpu CONFIG=...` / `scripts\run.cmd train-gpu -Config ...`).
+  trainer-gpu:
+    profiles: [gpu]
+    build:
+      context: .
+      dockerfile: docker/gpu.Dockerfile
+    image: pii-redaction-gpu
+    volumes:
+      - .:/app                    # code, configs, data/, artifacts/ and reports/ shared with the host
+      - airflow-state:/state      # Docker MLflow store, shared with Airflow (UI on :5001)
+      - cuda-cache:/cache         # compiled GPU kernels, so the one-time compile isn't repeated
+    environment:
+      PII_CONFIG_OVERRIDES: configs/docker_gpu_overrides.yaml
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+
+  # The web app + telemetry collector (docker/web.Dockerfile). Not started by `docker compose up`:
+  #   MODEL=e2 docker compose --profile web up -d --build web
+  # (or `make web-docker-up MODEL=e2` / `scripts\run.cmd web-docker-up -Model e2`).
+  # Export the model first (make export-web MODEL=e2): bundles are mounted, not baked in.
+  web:
+    profiles: [web]
+    build:
+      context: .
+      dockerfile: docker/web.Dockerfile
+      target: web                           # the `deploy` target bakes a model in (Azure)
+      args:
+        GIT_COMMIT: ${GIT_COMMIT:-unknown}
+    image: pii-redaction-web
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./artifacts/web_models:/models:ro   # exported TF.js bundles (make export-web)
+      - ./artifacts/telemetry:/telemetry    # events.jsonl, read by `make monitor` on the host
+    environment:
+      PII_MODEL: ${MODEL:-}                 # model version or prefix; empty = newest export
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}   # chat demo (/chat); from .env, never baked in
+      OPENROUTER_MODEL: ${OPENROUTER_MODEL:-}
+      OPENROUTER_PROVIDER: ${OPENROUTER_PROVIDER:-}
+      OPENROUTER_ALLOW_FALLBACKS: ${OPENROUTER_ALLOW_FALLBACKS:-}
+    restart: unless-stopped
+
+volumes:
+  airflow-state:
+  cuda-cache:

@@ -117,8 +117,9 @@ train and validation.
 - **Residual risk – PII value reuse:** the generator reuses specific values across personas. A
   review found ~14% of validation documents share at least one value (an address, password, user
   name, phone or card number) with a training document of a *different* `uid`. This cannot inflate
-  the regex baseline, but a learned model could memorise values. Checkpoint 3 will add a recall
-  slice over entities whose value never appears in train.
+  the regex baseline, but a learned model could memorise values. `make evaluate` therefore reports
+  recall separately for entities whose value never appears in train (the *unseen-value slice*,
+  `src/models/value_slice.py`).
 
 ### Data validation
 
@@ -155,7 +156,15 @@ Detection recall counts a gold entity as redacted when **all** of its characters
 predicted spans of any type (`evaluation.min_coverage`). Precision is measured on characters.
 Metrics are also sliced by `locale`, `document_format` and `domain`.
 
-Numeric targets are still to be agreed by the team, informed by the baseline results below.
+**Targets.**
+
+- **Primary:** maximise detection recall subject to char precision ≥ 0.85. The operating point
+  (threshold, word snap) is chosen on validation by the decode sweep.
+- **Operational:** browser p95 below 500 ms per prompt (median ~770 characters), measured with
+  `make latency` on 200 validation prompts, both on a GPU and on software WebGL.
+
+The selected model meets both: validation recall 0.985 at char precision 0.867, and p95 of 17 ms
+(GPU) and 181 ms (software). See [Model selection](#model-selection).
 
 ## Baselines
 
@@ -208,12 +217,16 @@ MLflow.
 ├── .python-version         # Python version pinned for uv
 ├── Makefile                # setup / lint / test / data / baseline / airflow / mlflow
 ├── Dockerfile              # reproducible pipeline environment
+├── docker-compose.yml      # local Airflow (+ MLflow UI) in Docker
+├── docker/                 # Airflow image, entrypoint and run helper
+├── scripts/run.cmd         # Windows task runner (same tasks as the Makefile)
 ├── configs/default.yaml    # paths, dataset revision, thresholds, seeds, tracking
+├── configs/experiments/    # one YAML per experiment, extends default.yaml
 ├── src/
 │   ├── config.py           # config loading, repo-relative path resolution
 │   ├── tracking.py         # MLflow run helper (lineage tags)
 │   ├── data/               # ingest, schema, preprocess, split, validate
-│   ├── features/           # tokenization, span → label alignment (checkpoint 3)
+│   ├── features/           # char vocabulary, span ↔ BIO tags, windowing
 │   ├── models/             # regex baseline, span metrics, evaluation (+ Keras models)
 │   ├── serving/            # export for in-browser inference, redaction contract
 │   └── monitoring/         # telemetry schema, reports, alert thresholds
@@ -240,6 +253,10 @@ dependencies with `uv add <pkg>` (or `uv add --dev <pkg>`) and commit the update
 
 ## Common commands
 
+Step-by-step instructions, expected results and what to look for in MLflow/Airflow:
+[`docs/HOW_TO_RUN.md`](docs/HOW_TO_RUN.md). On Windows (no `make`), every target below is also
+available as `scripts\run.cmd <target>` (e.g. `scripts\run.cmd train -Config <path>`).
+
 | Command | Purpose |
 | --- | --- |
 | `make setup` | `uv sync`: create `.venv` and install locked dependencies (incl. Airflow) |
@@ -253,20 +270,120 @@ dependencies with `uv add <pkg>` (or `uv add --dev <pkg>`) and commit the update
 | `make airflow-run` | Whole pipeline as an Airflow DAG run (`airflow dags test`, no scheduler) |
 | `make airflow` | Local Airflow UI at <http://localhost:8080> (`airflow standalone`) |
 | `make mlflow` | MLflow UI at <http://localhost:5000> |
-| `make train` | Train the Keras model *(TODO, checkpoint 3)* |
-| `make evaluate` | Evaluate a trained model *(TODO)* |
-| `make serve` | In-browser redaction demo *(TODO)* |
-| `make monitor` | Monitoring report *(TODO)* |
+| `make airflow-docker-up` | Airflow UI (<http://localhost:8080>) + MLflow for container runs (<http://localhost:5001>) in Docker; works on every OS |
+| `make airflow-docker-run CONFIG=...` | Trigger one DAG run in Docker Airflow and follow it until it finishes |
+| `make airflow-docker-down` | Stop Docker Airflow (state kept in the `airflow-state` volume) |
+| `make docker-build` / `make docker-train CONFIG=...` | Build the pipeline image (records the git commit) / train inside it |
+| `make train CONFIG=configs/experiments/<name>.yaml` | Train + evaluate one Keras tagger, save a versioned model |
+| `make experiments` | Train every config in `configs/experiments/` |
+| `make status` | Progress (epoch, step, ETA) of running or interrupted trainings |
+| `make compare [SPLIT=test]` | `reports/experiments/comparison.md`: every model side by side, overall and per label; `reports/evaluation/<split>/comparison.md`: the selection table (evaluations + browser p95) |
+| `make decode-sweep CONFIG=...` | Recall/precision curve over decoding settings for the latest model of an experiment |
+| `make epoch-history CONFIG=...` | Loss per epoch (CSV + loss curve) of an experiment's reported run, from MLflow |
+| `make redact TEXT="..."` | Redact text with a trained model (`MODEL=e2`, `WORD_SNAP=1` optional) |
+| `make train-gpu CONFIG=...` | Train on an NVIDIA GPU in Docker (the GPU route on Windows) |
+| `make hooks` | Install the git pre-commit hooks (ruff, large-file and secret checks) |
+| `make evaluate MODEL=... [SPLIT=test] [DECODE=best]` | Final evaluation of a model or the regex baseline, with the unseen-value slice, as its own MLflow run |
+| `make promote MODEL=... DECODE=best` | Register the selected model in the MLflow registry as `pii-redactor@champion` |
+| `make fetch-model` | Download the selected model (trained + browser bundle) from its GitHub Release into `artifacts/` |
+| `make web-setup` / `make export-web MODEL=... [DECODE=best]` | Install the web dependencies / export a model to TF.js (with the tuned operating point) and check parity with Keras |
+| `make latency MODEL=...` | Browser p50/p95 of the exported model (GPU and software WebGL) → `reports/deployment/` |
+| `make serve MODEL=...` | Web app on <http://localhost:8000>: in-browser redaction + telemetry collector |
+| `make web-docker-up MODEL=...` / `make web-docker-down` | The same web app in Docker (`docker/web.Dockerfile`; the exported model is mounted) |
+| `make monitor` / `make monitor-simulate MODEL=...` | Monitoring report over live telemetry / over a simulated week with a drift and a latency incident |
 
 ## Architecture
 
-TODO: architecture diagram (data source → validation/transformation → training → experiment and
-artifact tracking → browser deployment → monitoring).
+```mermaid
+flowchart LR
+  HF[("Hugging Face<br/>Nemotron-PII<br/>pinned revision")]
+
+  subgraph PIPE["Training pipeline · Airflow DAG or CLI"]
+    direction TB
+    ING[ingest] --> VR{{validate_raw<br/>schema · domain · stats}}
+    VR --> PRE[preprocess<br/>uid-grouped split]
+    PRE --> VP{{validate_processed<br/>zero leakage}}
+    VP --> TRAIN[train Keras tagger<br/>+ regex baseline<br/>+ decode sweep]
+    TRAIN --> EVAL[evaluate · compare<br/>unseen-value slice<br/>test split once]
+    EVAL --> PROM[promote<br/>evidence only]
+  end
+
+  subgraph STORE["Versioned storage & tracking"]
+    direction TB
+    DATA[("data/raw, data/processed<br/>SHA-256 manifests<br/>data_version")]
+    MODEL[("artifacts/models/&lt;version&gt;<br/>model.keras · preprocessing.json<br/>model_card.json")]
+    MLF[("MLflow runs + registry<br/>pii-redactor@champion<br/>reports/ evidence in Git")]
+    REL[("GitHub Release<br/>model zip + SHA-256")]
+  end
+
+  subgraph DEPLOY["Deployment · Docker image, local or Azure Container Apps"]
+    direction TB
+    EXP[export-web DECODE=best<br/>TF.js model · parity checks<br/>reference profile]
+    SRV[stdlib server<br/>app + model bundle<br/>/api/telemetry · /api/chat<br/>rate limits]
+    EXP --> SRV
+  end
+
+  subgraph BROWSER["User's browser"]
+    APP[Redaction page · chat<br/>TF.js redactor<br/>placeholder vault]
+  end
+  LLM[(LLM provider<br/>via OpenRouter)]
+
+  subgraph MON["Monitoring"]
+    direction TB
+    TEL[("telemetry JSONL<br/>statistics, no text<br/>local or Azure Files")]
+    MREP["/monitor live dashboard<br/>+ make monitor reports<br/>proxies vs reference<br/>calibrated alerts → actions"]
+    TEL --> MREP
+  end
+
+  HF --> ING
+  ING -.-> DATA
+  PRE -.-> DATA
+  TRAIN -.-> MODEL
+  TRAIN & EVAL & PROM -.-> MLF
+  MODEL --> EXP
+  EXP -.-> REL
+  SRV -->|model.json, weights,<br/>preprocessing.json| APP
+  APP -->|placeholders only| SRV
+  SRV -->|placeholders only| LLM
+  APP -->|stats only| TEL
+  MREP -->|retrain / roll back| TRAIN
+```
+
+A rendered copy for the report and slides: `reports/figures/architecture.png`.
+
+- **One preprocessing definition, three runtimes.** `preprocessing.json` (vocabulary, labels,
+  windowing, decoding settings) is saved with every model and read by training, the Python
+  redactor and the browser. CI checks that the browser reproduces Keras' probabilities and the
+  Python redactor's spans exactly.
+- **Storage:** data and models are files with SHA-256 manifests (no feature store: the only
+  feature is the text). MLflow holds runs. `reports/` holds the evidence committed to Git.
+- **The provider never sees PII:** the model runs on the user's device. In the chat demo, the
+  server's `/api/chat` proxy and the LLM provider only receive numbered placeholders
+  (`[LAST_NAME_1]`): the mapping back to the real values stays in the page. The collector only
+  accepts the anonymous statistics it validates.
+
+## Tool choices
+
+| Need | Choice | Why (and what we didn't pick) |
+| --- | --- | --- |
+| Model | TensorFlow/Keras 3, character-level CNN | Course framework. Code points as input: no tokenizer, so Python and JavaScript offsets agree exactly. Only layers TF.js implements. |
+| Data validation | Custom checks (`src/data/validate.py`) | The rules are about nested spans relative to the text, which TFDV / Great Expectations don't express naturally. |
+| Experiment tracking, registry | MLflow (local SQLite) | Params, metrics, artifacts, lineage tags and a model registry alias with no server to run. |
+| Orchestration | Airflow | Explicit task dependencies, per-task retries and logs. The tasks are thin wrappers over the same `pipelines/steps.py` functions the CLI runs, so nothing is Airflow-only. Docker for Windows. |
+| Serving | TF.js in the browser (edge) | The requirement is that raw prompts never leave the device. A REST model server (FastAPI, TF Serving) would have to receive the unredacted text. |
+| Web server | Python standard library | Serves static files and three small endpoints. No dependencies: a 212 MB image, no Python packages, a small attack surface. |
+| Monitoring | Custom signals + bootstrap thresholds | Telemetry must be text-free statistics, and the useful signals are domain-specific (spans per 1k characters, label mix). Evidently expects feature/prediction tables we deliberately don't collect. |
+| Environment | uv + `uv.lock`, Docker | Locked, fast, identical on macOS, Windows and Linux. |
+| CI | GitHub Actions | Next to the code. Pull requests stay fast; merges run browser tests and the image build. |
+| Cloud (optional) | Azure Container Apps, deployed by `scripts/azure_deploy.py` | Available on Azure for Students: HTTPS ingress, file-share mounts, managed secrets. One app and one share, so an idempotent script instead of Terraform. |
+| Model distribution | GitHub Release | Models stay out of Git. A zip with a committed SHA-256 (`make fetch-model`). |
+| Chat demo LLM | OpenRouter | One API for several models, including free ones. Demo only: the redactor doesn't depend on it. |
 
 ## Pipeline & orchestration
 
 ```text
-ingest ─▶ validate_raw ─▶ preprocess ─▶ validate_processed ─▶ evaluate_baseline ─▶ (train, checkpoint 3)
+ingest ─▶ validate_raw ─▶ preprocess ─▶ validate_processed ─┬─▶ evaluate_baseline
+                                                            └─▶ train
 ```
 
 Every step is a plain function in `pipelines/steps.py` that reads inputs from disk, writes outputs
@@ -274,18 +391,45 @@ to disk and returns a small JSON summary. The same functions run two ways:
 
 - **Airflow** (`pipelines/dags/pii_redaction_pipeline.py`) – the orchestrated path. Tasks pass
   only summaries through XCom. `ingest` retries 3× with exponential backoff (network); validation
-  tasks never retry, because a failed data check is deterministic and needs a human. The DAG is
-  manually triggered and takes a `config` param.
+  tasks never retry, because a failed data check is deterministic and needs a human; `train`
+  retries once (transient resource failures) and resumes from its last completed epoch. The DAG is manually triggered
+  and takes a `config` param (e.g. an experiment config).
 - **CLI** (`uv run python -m pipelines.cli <step…|all>`) – for quick iteration and Docker.
 
 ```bash
 make data && make baseline     # CLI
 make airflow-run               # one DAG run, in-process
 make airflow                   # UI: trigger pii_redaction_pipeline from http://localhost:8080
+make airflow-docker-up         # same, in Docker (any OS, the only option on Windows)
 ```
+
+Airflow cannot run natively on Windows. `docker-compose.yml` runs it in a container with the
+repository mounted; `configs/docker_overrides.yaml` (via `PII_CONFIG_OVERRIDES`) sends container
+MLflow runs, models and reports to a Docker volume so they never mix with local runs.
 
 Local Airflow state (SQLite metadata DB, logs, generated admin password) lives in `.airflow/`
 (git-ignored).
+
+**Run evidence:** [`reports/pipeline/airflow_run.md`](reports/pipeline/airflow_run.md) records a
+full DAG run triggered from the Airflow UI with the E1 config, from clean commit `29eea51`
+(`make airflow`, then `make airflow-report`). It lists every task with its upstream, state, try
+and allowed retries, and duration, plus the summary each task produced. All six tasks succeeded
+on the first try in 2 minutes. The MLflow run is tagged with the Airflow run id, and E1
+reproduced the committed metrics exactly (recall 0.5594, precision 0.9413). The run sent its
+reports to `artifacts/` (via `PII_CONFIG_OVERRIDES`), so the committed per-experiment evidence
+is unchanged.
+
+![The pipeline DAG in the Airflow UI after a successful run](reports/figures/airflow/03_graph.png)
+
+Screenshots of the same run in [`reports/figures/airflow/`](reports/figures/airflow/):
+
+- [the trigger form](reports/figures/airflow/01_trigger.png), with the DAG's `config` parameter;
+- [the DAG list](reports/figures/airflow/02_dags.png);
+- [the graph](reports/figures/airflow/03_graph.png);
+- [the run with its task instances](reports/figures/airflow/04_run_tasks.png): try numbers and
+  durations;
+- [the DAG overview](reports/figures/airflow/05_dag_overview.png): recent runs, no failures;
+- [the train task's log](reports/figures/airflow/06_train_log.png): epochs and losses.
 
 ## Training & experiment tracking
 
@@ -303,29 +447,304 @@ Before evaluating, the pipeline checks that the processed splits were built from
 files, config and data code (`data_version` matches and file hashes match); otherwise it fails and
 asks for `make data`. Evidence runs should be made from a clean commit (`git_dirty=false`).
 
-Keras training runs (checkpoint 3) will log to the same experiment for comparison.
+### Keras character tagger
+
+`make train CONFIG=configs/experiments/<name>.yaml` trains one model, evaluates it on validation
+with exactly the same code and metrics as the regex baseline, and logs it to the same MLflow
+experiment, so every run is comparable.
+
+- **Input:** Unicode code points mapped to ids by a vocabulary fit on the training data only
+  (`src/features/vocab.py`). No tokenizer: the browser can reproduce the input exactly with
+  `Array.from(text)`, which removes the Python/JavaScript offset mismatch risk.
+- **Target:** one BIO tag per character (55 labels → 111 tags). Documents are cut into
+  overlapping windows (`features.window` / `stride`); at inference each character takes the
+  prediction of the window where it is most central (`src/features/encode.py`).
+- **Decoding** (`src/models/decode.py`): a character is redacted when `1 - P(O) ≥ threshold`;
+  spans are trimmed of whitespace and optionally snapped to whole words.
+- **Models** (`src/models/keras_tagger.py`): `cnn_small` (plain conv stack) and `dilated_cnn`
+  (residual dilated convolutions). Only layers that browser runtimes support.
+- **Configs:** `configs/default.yaml` holds the defaults; each file in `configs/experiments/`
+  `extends` it and overrides only what the experiment changes.
+
+Each run writes `artifacts/models/<model_version>/` (git-ignored, also logged to MLflow under
+`model/`): `model.keras`, `preprocessing.json` (vocabulary, label order, window/stride,
+decoding settings: everything inference needs) and `model_card.json` (run id, `data_version`,
+git commit, metrics, size). `model_version` is `<experiment>-<first 8 chars of the run id>`.
+Reports go to `reports/experiments/`. After training, a **decoding sweep** scores every
+threshold / word-snap setting on validation without retraining (`*_decode_sweep.png`: the
+recall-precision trade-off) and the loss of every epoch is exported (`*_loss_curve.png`,
+`*_epoch_history.csv`). `make compare` collects all models into
+`reports/experiments/comparison.md`.
+
+### Model selection
+
+All runs below were trained on the same machine (Mac mini M6, CPU), from clean commits, on data
+version `658e29cded93`, and evaluated on validation with `make evaluate` (`DECODE=best` = the
+decode sweep's recommendation: highest recall with char precision ≥ 0.85). Browser p95 is
+measured on 200 validation prompts by `make latency` (GPU = Apple M6 via Metal; software =
+WebGL on SwiftShader, a pessimistic low-end device). Full table:
+[`reports/evaluation/validation/comparison.md`](reports/evaluation/validation/comparison.md).
+
+| Run | What changes | Decoding | Recall | Char precision | Unseen recall (adj.) | Memorisation gap | Browser p95 GPU / software |
+| --- | --- | --- | ---: | ---: | ---: | ---: | --- |
+| E0 regex | rules | - | 0.329 | 0.993 | 0.313 | 0.013 | - |
+| E1 | small CNN, 10% data, 3 epochs | tuned | 0.780 | 0.874 | 0.748 | 0.025 | - |
+| E2a | dilated CNN, 10% data, 3 epochs | tuned | 0.948 | 0.873 | 0.886 | 0.039 | - |
+| E2 | dilated CNN, full data, 10 epochs | t=0.5 | 0.953 | 0.981 | 0.885 | 0.044 | 17 / 181 ms |
+| **E2 (selected)** | | **t=0.05 + whole words** | **0.985** | **0.867** | **0.937** | **0.030** | **17 / 181 ms** |
+| E3 | E2 + bidirectional GRU | t=0.05 + whole words | 0.985 | 0.883 | 0.934 | 0.034 | 380 / 1,021 ms |
+| E4 | E2 + recall-weighted loss (O weight 0.3) | t=0.1 | 0.985 | 0.859 | 0.937 | 0.029 | same as E2 |
+
+*Unseen recall (adj.)*: recall on PII values that never occur in train, adjusted for label mix;
+*memorisation gap*: the adjusted seen − unseen recall difference (the regex baseline, which
+cannot memorise, shows 0.013).
+
+**Selected: E2 with tuned decoding** (`e2_dilated_cnn-c248229c`, threshold 0.05 + whole-word
+snap), registered as `pii-redactor@champion` by `make promote`
+([`reports/registry/champion.json`](reports/registry/champion.json)).
+
+- **More data and a wider receptive field matter most:** E1 → E2a (+0.17 recall at the same
+  data) → E2 (+0.04 from 10× the data).
+- **Decoding is the cheapest recall lever:** lowering the threshold from 0.5 to 0.05 with word
+  snap takes E2 from 0.953 to 0.985 recall at 0.867 char precision, with no retraining. For a
+  privacy filter, a miss leaks PII while an extra redaction only removes context, so we take
+  the high-recall point that keeps precision above 0.85.
+- **E3 (BiGRU) adds no accuracy that survives noise** (+0.016 precision at the same recall, −0.003
+  unseen recall) and is **22× slower in the browser**: the recurrent layer runs character by
+  character, so it does not parallelise on the GPU, and it misses the 500 ms target on the
+  software renderer. Rejected on latency.
+- **E4 (recall-weighted loss) only moves the operating point.** At the default threshold it
+  catches more (0.967 vs 0.953), but its precision-recall curve matches E2's (precision at
+  recall ≥ 0.98: 0.918 vs 0.914). Threshold tuning on E2 gets the same result without changing
+  the loss, so the simpler model wins.
+- **Generalisation, not memorisation:** E2 catches 93.7% of PII values it never saw in training.
+  Its memorisation gap (0.030) is only 0.017 above the regex baseline's.
+- **Reproducible:** retraining E2 from the same commit on the same machine reproduced every
+  metric exactly. A fresh clone running only the documented commands reproduced the
+  data version and E1's metrics exactly ([`reports/reproducibility.md`](reports/reproducibility.md)).
+- Weakest labels with tuned decoding: occupation (0.85 recall), age (0.92) and education level
+  (0.95) (see `reports/evaluation/e2_dilated_cnn_best_decode_validation.md`).
+
+The test split was evaluated once, after this selection: see [Test results](#test-results).
+
+### Test results
+
+Evaluated once, after selection, for the selected model and the regex baseline
+(`make evaluate SPLIT=test`; 99,990 documents, 850,168 entities; full table in
+[`reports/evaluation/test/comparison.md`](reports/evaluation/test/comparison.md)):
+
+| Model | Recall | Char precision | Type macro-F1 | Unseen recall (adj.) | Memorisation gap |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| E0 regex | 0.315 | 0.991 | 0.261 | 0.297 | −0.002 |
+| **E2, t=0.05 + whole words** | **0.979** | **0.856** | **0.977** | **0.906** | 0.053 |
+| *(E2 on validation)* | *0.985* | *0.867* | *0.977* | *0.937* | *0.030* |
+
+- Test is slightly harder than validation, as expected: its label distribution is shifted
+  relative to train (JS distance 0.12; validation is drawn from train). Recall drops by 0.006
+  and precision by 0.011.
+- The memorisation gap is larger on test (0.053 vs 0.030). 47% of test entities have values
+  never seen in training, and those are caught at 0.906 recall (label-mix adjusted).
+- Structured documents (forms, records) are harder than free text: 0.973 vs 0.986 recall, with
+  0.815 vs 0.912 precision. Locales are flat (US 0.978, international 0.980).
+- Weakest labels: occupation (0.83), company name (0.94), time (0.94), education level (0.95).
+
+**Pause / resume:** the training state is backed up after every epoch
+(`artifacts/checkpoints/`). An interrupted `train` (Ctrl+C, crash, reboot) continues from its last
+completed epoch when the same command is run again, in the same MLflow run (tag `resumed=true`).
+Details and caveats: [`docs/HOW_TO_RUN.md`](docs/HOW_TO_RUN.md#pausing-and-resuming-training).
 
 ## Deployment
 
-TODO
+The model runs **in the user's browser** with TensorFlow.js; prompts never leave the page.
+
+```bash
+make web-setup                 # once: JavaScript dependencies (Node.js 20+)
+make fetch-model               # the selected model, trained + exported (or: train, then export-web)
+make export-web MODEL=e2 DECODE=best   # TF.js bundle with the selected operating point + parity checks
+make serve MODEL=e2                     # http://localhost:8000 (redaction) and /chat (chat demo)
+make web-docker-up MODEL=e2             # or the same app in Docker (docker/web.Dockerfile)
+make azure-deploy MODEL=e2              # or on Azure Container Apps (see below)
+```
+
+The Docker image (`python:3.12-slim`, non-root, health check) contains the app, TF.js and the
+collector, and installs no Python packages because the server is standard-library only. The
+exported bundles are mounted read-only from `artifacts/web_models/`, so one image serves any model
+version, and telemetry is written to the mounted `artifacts/telemetry/`. The image's `deploy`
+target bakes one model in, for the cloud.
+
+| Component | What it does |
+| --- | --- |
+| `src/serving/export_tfjs.py` | Writes a TF.js layers model plus `preprocessing.json` (with `DECODE=best`, the decode sweep's operating point) and `model_card.json` to `artifacts/web_models/<model_version>/`. Our own exporter: the `tensorflowjs` converter cannot be installed next to TF 2.21. Unsupported layers are rejected. |
+| `web/src/redactor.js` | The browser path: code points → vocabulary ids → windows → TF.js → stitching → decoding → typed placeholders. A port of the Python code, with the same input contract (`INVALID_TYPE`, `EMPTY_INPUT`, `INPUT_TOO_LONG` over 20,000 characters) and response (`redacted_text`, `spans`, `offset_unit: codepoint`, `model_version`, `latency_ms`). |
+| `web/index.html`, `web/src/app.js` | The demo app: live highlighting, the redacted prompt the provider would receive, threshold and whole-word controls, sample prompts (including a French-Canadian drift example). |
+| `src/serving/server.py` | Standard-library server: the app, TF.js, the model bundle, `GET /api/health`, and `POST /api/telemetry`. Serves only known files. |
+| `src/monitoring/telemetry.py` | Closed telemetry schema (statistics only; unknown fields such as text are rejected), stored as JSON Lines, rotated at 50 MB. |
+| `web/chat.html`, `web/src/chat.js`, `web/src/vault.js` | The chat demo: each message is redacted in the browser, and values get numbered placeholders (`[LAST_NAME_1]`) that stay the same for the whole conversation. The reply is restored in the page, and a toggle shows what the provider saw. |
+| `src/serving/llm.py` | `/api/chat`: adds the system prompt and the OpenRouter key (server side only), then streams the reply back (SSE). Logs only status and error category, never content. |
+| `src/serving/limits.py` | Per-client and global rate limits on `/api/chat` and `/api/telemetry` (429 with `Retry-After`). |
+| `scripts/azure_deploy.py` | Azure Container Apps deployment (below). |
+
+### Prediction contract
+
+The redactor (`web/src/redactor.js` in the browser, `src/serving/redactor.py` in Python, with
+identical output) takes a string of 1 to 20,000 characters. Real output of the selected model
+with its deployed decoding (threshold 0.05 + word snap; `make redact`):
+
+```text
+Hi, I'm Joseph Zarecki. Text me at 727-360-0442 or email josephzarecki55@yahoo.com
+```
+
+```json
+{
+  "redacted_text": "[OCCUPATION], I'm [FIRST_NAME] [LAST_NAME]. Text me at [PHONE_NUMBER] or email [EMAIL]",
+  "spans": [
+    {"start": 0, "end": 2, "label": "occupation", "score": 0.0315},
+    {"start": 8, "end": 14, "label": "first_name", "score": 0.9996},
+    {"start": 15, "end": 22, "label": "last_name", "score": 0.9998},
+    {"start": 35, "end": 47, "label": "phone_number", "score": 0.9998},
+    {"start": 57, "end": 82, "label": "email", "score": 0.9999}
+  ],
+  "offset_unit": "codepoint",
+  "model_version": "e2_dilated_cnn-c248229c",
+  "latency_ms": 71.7
+}
+```
+
+The first span shows the cost of the high-recall operating point: "Hi" is redacted with a low
+score (0.03). Losing a word of context is the accepted price of catching 98.5% of PII. The demo
+page's threshold slider shows the trade-off live.
+
+**Invalid input** raises an error with a code, and the page shows it instead of sending:
+
+| Input | Code |
+| --- | --- |
+| not a string | `INVALID_TYPE` |
+| `""` | `EMPTY_INPUT: text is empty` |
+| more than 20,000 characters | `INPUT_TOO_LONG` |
+
+**Server endpoints:**
+
+| Request | Response |
+| --- | --- |
+| `GET /api/health` | `200 {"status": "ok", "model_version": "e2_dilated_cnn-c248229c", "chat": false, "models": []}` |
+| `POST /api/telemetry` with a valid statistics event | `202 {"status": "accepted"}` |
+| `POST /api/telemetry` with `{"event": "redaction", ..., "text": "Hi, I'm Joseph"}` | `422 {"error": "unknown fields (telemetry never carries text): ['text']"}` |
+| Too many requests from one client | `429` with `Retry-After` |
+
+### Chat demo: `/chat`
+
+A real LLM chat, where the provider only ever sees placeholders:
+
+1. The user types a message.
+2. The browser redacts it and replaces each value with a numbered placeholder. A value the model
+   misses later is replaced again if it is already known, and the user can mark a value as not
+   PII.
+3. `/api/chat` forwards the pseudonymised conversation to the LLM through OpenRouter.
+4. The streamed reply has the real values restored in the page.
+
+A toggle shows the conversation as the user sees it and as the provider sees it. The OpenRouter
+key lives in `.env` (gitignored, see `.env.example`) and never reaches the browser. Without a
+key, `/chat` loads but says the chat is disabled.
+
+### Cloud: Azure Container Apps
+
+`make azure-deploy MODEL=...` (`scripts/azure_deploy.py`, idempotent; `--dry-run` prints the
+`az` commands) deploys the same image with the model baked in. It refuses uncommitted changes,
+and images are tagged `<commit>-<model_version>`, so a rollback is the previous revision.
+
+Resources (resource group `pii-redaction-rg`, Canada Central):
+
+- a container registry;
+- a storage account with an Azure Files share for telemetry (survives restarts; one replica, so
+  one writer);
+- the Container Apps environment;
+- a managed identity for registry pulls;
+- the app: HTTPS ingress, health probes on `/api/health`.
+
+**Secrets:** the OpenRouter key is a Container Apps secret, never in the image or the
+repository. Access is open, with the rate limits above. `make azure-telemetry` downloads the
+telemetry for `make monitor`. Details: [HOW_TO_RUN](docs/HOW_TO_RUN.md#deploy-to-azure-azure-deploy-azure-telemetry).
+
+**Training-serving consistency** is tested, not assumed: `export-web` and CI check that (1) TF.js
+reproduces Keras' per-character probabilities (max difference ~1e-6) and (2) the browser redactor
+returns exactly the same spans and redacted text as the Python redactor on Unicode edge cases and
+validation documents (44/44 identical for the selected E2 with its tuned decoding). A headless-Chromium test loads the served app,
+redacts and sends a prompt, and checks the telemetry contains none of it.
 
 ## Monitoring
 
-TODO
+The browser sends **statistics only** for each redaction (closed schema in
+`src/monitoring/telemetry.py`; text is rejected). Labels are never available in production, so
+`make monitor` compares proxy signals per day with the deployed model's reference profile (the
+model on 1,000 validation documents, stored with the export):
+
+| Signal | Kind | Alert | Action |
+| --- | --- | --- | --- |
+| Unknown-character rate | input | > max(0.005, 3 × reference) | investigate upstream input (script, encoding) |
+| Error rate (`EMPTY_INPUT`, `INPUT_TOO_LONG`, `MODEL_ERROR`) | input / service | > 5% | inspect codes; roll back on model errors |
+| Label mix (Jensen-Shannon distance) | prediction | > calibrated limit | check the population; retrain if it changed |
+| Spans per 1k characters | prediction | below: < 0.5 × reference and the calibrated limit; above: > 1.25 × reference and the calibrated limit | below: possible under-redaction → roll back; above: over-redaction |
+| Low-confidence span share | prediction | > calibrated limit | investigate drift; lower threshold until retrained |
+| Latency p95 | service | > 500 ms | check backend mix (CPU fallback); smaller model or WASM |
+
+Prediction-signal limits are calibrated by bootstrapping same-size samples of the reference (99.5th
+percentile), since daily sampling noise alone moves the label mix. `make monitor-simulate` runs the
+real model on a simulated week (normal days, French-Canadian drift, CPU-fallback latency) to show
+the alerts and actions; see `reports/monitoring/`.
+
+### Live dashboard: `/monitor`
+
+The web server computes the same report continuously from the telemetry it collects and serves
+it at **`/monitor`** (locally `make serve`, then <http://localhost:8000/monitor>; on Azure, the
+app's URL + `/monitor`):
+
+- one chart per signal with its limit, with alerts in red;
+- the latest window's alerts with their actions;
+- an alerts table.
+
+The page refreshes every 5 seconds. Windows can be 5 minutes, 15 minutes, an hour or a day.
+Short windows give a live demo something to evaluate: send French-Canadian prompts from the chat
+and the label-drift and over-redaction alerts fire within one window.
+
+![Live monitoring dashboard: normal traffic, then French-Canadian drift](reports/figures/monitoring_dashboard.png)
+
+*Screenshot: the selected model's simulated telemetry, replayed over two hours (90 minutes of
+normal prompts, then 30 minutes of French-Canadian prompts), in 15-minute windows.*
+
+- **Same code as the report.** `src/monitoring/report.py` and `profile.py` use only the standard
+  library, so the server, which installs no Python packages, runs exactly the code behind
+  `make monitor`.
+- **Statistics only.** The page holds no data itself. `GET /api/monitor` returns aggregate
+  statistics, never text.
+- **Access.** With `PII_MONITOR_TOKEN` set, the API requires the token. Open
+  `/monitor#token=...`: the URL fragment never reaches the server or its logs. `azure-deploy`
+  stores the token as a secret and warns when it is unset.
 
 ## Testing
 
-`make test` runs the test suite; CI (`.github/workflows/ci.yml`) runs `make lint` and `make test`
-on every push and pull request.
+`make test` runs every test: unit tests, end-to-end pipeline smoke tests on tiny synthetic data,
+the Airflow DAG, the server and telemetry contract, and the **`web` tests** (TF.js parity with
+Keras and with the Python redactor, and a headless-Chromium smoke test of the served app), which
+skip when Node.js or Chromium is missing. `make test-fast` leaves the `web` tests out.
+
+CI (`.github/workflows/ci.yml`):
+
+| Trigger | Job | Runs |
+| --- | --- | --- |
+| Pull request | Lint + fast tests | `make lint`, `make test-fast` (quick feedback) |
+| Merge to `main` (and manual runs) | Lint + fast tests | same |
+| | Web parity, browser and Docker image | the `web` tests (never skipped: `REQUIRE_WEB_TESTS=1`), then builds the web image, waits for its health check, runs the browser smoke test against the container and checks telemetry reached the host |
 
 ## Versioning
 
 | What | How it is identified |
 | --- | --- |
 | Raw data | Hugging Face commit pinned in config (`data.hf_revision`) + SHA-256 of each file in `data/raw/manifest.json`, re-verified every time raw data is read |
-| Processed data | `data_version` = hash of raw file hashes + split settings + hashes of `src/data/{schema,preprocess,split}.py`; per-file SHA-256 in `data/processed/manifest.json` |
+| Processed data | `data_version` = hash of raw file hashes + split settings + hashes of `src/data/{schema,preprocess,split}.py` (line endings normalised, so Windows and macOS checkouts agree; these files are excluded from auto-formatting); per-file SHA-256 in `data/processed/manifest.json` |
 | Schema / thresholds | `src/data/schema.py` and `configs/default.yaml`, versioned in Git |
-| Experiments | MLflow runs tagged with `data_version`, `git_commit` and `git_dirty`; summaries in `reports/baseline/` |
+| Experiments | MLflow runs tagged with `data_version`, `git_commit` and `git_dirty`; summaries in `reports/baseline/` and `reports/experiments/` |
+| Models | `model_version` = `<experiment>-<run id prefix>`; `artifacts/models/<model_version>/` holds the model, `preprocessing.json` (with `vocab_sha256`) and `model_card.json` |
+| Deployed model | MLflow registry `pii-redactor@champion` (`make promote`), recorded in `reports/registry/champion.json` with its decoding settings; files published as GitHub Release `model-<model_version>` (`make fetch-model`, SHA-256 in `reports/registry/release.json`) |
 | Code / environment | Git + `uv.lock` |
 
 ## Limitations & known issues
@@ -334,8 +753,16 @@ on every push and pull request.
   validation is drawn from train, so test results may be lower than validation results.
 - Documents with overlapping spans (24 of 200k) are dropped because the planned tagging scheme
   is flat.
-- Span offsets are Python code-point indices; the browser runtime works in UTF-16 code units, so
-  offsets must be converted for non-BMP characters (e.g. emoji).
+- The data is synthetic: real chat prompts (typos, mixed languages, pasted logs) may behave
+  differently. French-Canadian text causes false positives: "Bonjour" is redacted as a last
+  name. Monitoring catches the shift (label drift and over-redaction alerts), but only retraining
+  fixes it.
+- Weakest labels: occupation (0.83 test recall), company name (0.94), time (0.94).
+  Structured documents are harder than free text.
+- The first redaction for a new input size can take 1–3 s while TF.js compiles GPU shaders
+  (excluded from p95). Padding inputs to a few fixed sizes would remove it.
+- Results differ slightly across OS and hardware (floating-point kernels). All reported runs come
+  from one machine.
 - `make airflow-run` prints a harmless SQLAlchemy `MissingGreenlet` traceback from Airflow's SQLite
   connection cleanup after the run has already succeeded.
 

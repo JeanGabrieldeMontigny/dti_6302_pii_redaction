@@ -1,0 +1,33 @@
+{
+  "model_version": "e3_dilated_bigru-48a4f698",
+  "prompts": 200,
+  "chars_median": 765,
+  "machine": "Darwin arm64",
+  "target_p95_ms": 500,
+  "settings": {
+    "gpu": {
+      "gpu_requested": true,
+      "backend": "webgl",
+      "renderer": "ANGLE (Apple, ANGLE Metal Renderer: Apple M6, Unspecified Version)",
+      "model_version": "e3_dilated_bigru-48a4f698",
+      "prompts": 200,
+      "chars_median": 765,
+      "load_and_warmup_ms": 1211,
+      "p50_ms": 372.8,
+      "p95_ms": 379.8,
+      "max_ms": 427.6
+    },
+    "software": {
+      "gpu_requested": false,
+      "backend": "webgl",
+      "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (LLVM 10.0.0) (0x0000C0DE)), SwiftShader driver)",
+      "model_version": "e3_dilated_bigru-48a4f698",
+      "prompts": 200,
+      "chars_median": 765,
+      "load_and_warmup_ms": 6094,
+      "p50_ms": 824.1,
+      "p95_ms": 1021.3,
+      "max_ms": 2851.5
+    }
+  }
+}

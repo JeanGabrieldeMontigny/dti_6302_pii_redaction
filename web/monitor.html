@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>PII Redaction: live monitoring</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="/app.css" />
+    <link rel="stylesheet" href="/monitor.css" />
+    <script type="module" src="/src/monitor.js"></script>
+  </head>
+  <body>
+    <header>
+      <div>
+        <h1>Live monitoring</h1>
+        <p class="tagline">
+          Statistics from every redaction, compared with the deployed model's reference profile.
+          No prompt text ever reaches this server.
+        </p>
+      </div>
+      <div class="header-right">
+        <a href="/" class="nav-link">Redaction demo</a>
+        <a href="/chat" class="nav-link">Chat demo</a>
+        <div id="status" class="status">Loading…</div>
+      </div>
+    </header>
+
+    <div class="mon-wrap">
+      <section class="panel controls-bar" aria-label="Dashboard settings">
+        <label>Window
+          <select id="window">
+            <option value="5">5 minutes</option>
+            <option value="15">15 minutes</option>
+            <option value="60" selected>1 hour</option>
+            <option value="1440">1 day</option>
+          </select>
+        </label>
+        <label>Evaluate from
+          <select id="min-events">
+            <option value="5">5 redactions</option>
+            <option value="10">10 redactions</option>
+            <option value="20" selected>20 redactions</option>
+          </select>
+        </label>
+        <label class="toggle"><input id="auto" type="checkbox" checked /> Refresh every 5 s</label>
+        <span id="updated" class="muted"></span>
+        <form id="token-form" class="token-form" hidden>
+          <label>Token <input id="token" type="password" autocomplete="off" /></label>
+          <button type="submit">Open</button>
+        </form>
+      </section>
+
+      <section class="tiles" aria-label="Summary">
+        <div class="panel tile"><span class="tile-label">Model</span><span id="t-model" class="tile-value mono">–</span></div>
+        <div class="panel tile"><span class="tile-label">Events</span><span id="t-events" class="tile-value">–</span><span id="t-lookback" class="muted"></span></div>
+        <div class="panel tile"><span class="tile-label">Last event</span><span id="t-last" class="tile-value">–</span></div>
+        <div class="panel tile"><span class="tile-label">Backends</span><span id="t-backends" class="tile-value small">–</span></div>
+      </section>
+
+      <section id="banner" class="panel banner" aria-live="polite"></section>
+
+      <section class="charts" id="charts" aria-label="Signals per window"></section>
+
+      <section class="panel">
+        <div class="panel-head"><h2>Alerts and actions</h2><span id="alert-count" class="muted"></span></div>
+        <table class="alerts">
+          <thead><tr><th>Window</th><th>Signal</th><th>Value</th><th>Limit</th><th>Action</th></tr></thead>
+          <tbody id="alerts"></tbody>
+        </table>
+      </section>
+
+      <p class="hint footer-note">
+        Production has no labels, so these are proxy signals (input, prediction and service).
+        Prediction limits are bootstrapped from the reference profile at 99.5%, so normal sampling
+        noise does not alert; a signal alerts only when the change is also material. Grey points:
+        windows with too few redactions to evaluate. Same code as <code>make monitor</code>
+        (<code>src/monitoring/report.py</code>).
+      </p>
+    </div>
+  </body>
+</html>

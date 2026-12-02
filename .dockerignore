@@ -1,0 +1,23 @@
+# Keep the build context small: images copy only what they need, and data/models are mounted.
+.git
+.venv
+.airflow
+data
+artifacts
+# ...except exported browser bundles, for the web image's `deploy` target (model baked in).
+# monitoring_reference.json (per-document counts, no text) feeds the /monitor dashboard;
+# parity_fixture.json holds validation text and stays out.
+!artifacts/web_models
+artifacts/web_models/**/parity_fixture.json
+mlartifacts
+mlflow.db
+mlruns
+notebooks
+**/__pycache__
+web/node_modules
+.pytest_cache
+.ruff_cache
+# Secrets: remote builders (az acr build) upload the whole context, so keep keys out of it.
+.env
+.env.*
+!.env.example

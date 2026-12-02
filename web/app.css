@@ -1,0 +1,106 @@
+:root {
+  --bg: #f6f7f9;
+  --panel: #ffffff;
+  --ink: #1b1f24;
+  --muted: #5d6673;
+  --line: #dde1e6;
+  --accent: #2f5bd3;
+  --accent-ink: #ffffff;
+  --pii-bg: #fde8c8;
+  --pii-line: #c47a12;
+  --tag-bg: #e3ebff;
+  --tag-ink: #22409a;
+  --error: #b42318;
+  --ok: #1f7a43;
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  color-scheme: light dark;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #14171b;
+    --panel: #1c2026;
+    --ink: #e7eaee;
+    --muted: #9aa3ae;
+    --line: #2e343c;
+    --accent: #6b8cff;
+    --accent-ink: #0d1117;
+    --pii-bg: #4a3415;
+    --pii-line: #e0a246;
+    --tag-bg: #26335a;
+    --tag-ink: #b9c8ff;
+    --error: #ff8a80;
+    --ok: #6fd39a;
+  }
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); line-height: 1.45; }
+
+header {
+  display: flex; justify-content: space-between; align-items: center; gap: 1rem;
+  padding: 1rem 1.5rem; border-bottom: 1px solid var(--line); background: var(--panel);
+}
+h1 { margin: 0; font-size: 1.35rem; }
+h2 { margin: 0; font-size: 1.05rem; }
+h3 { margin: 1.25rem 0 0.5rem; font-size: 0.95rem; color: var(--muted); }
+.tagline { margin: 0.15rem 0 0; color: var(--muted); font-size: 0.92rem; }
+.muted { color: var(--muted); font-size: 0.88rem; }
+
+.header-right { display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap; justify-content: flex-end; }
+.nav-link { color: var(--accent); font-size: 0.9rem; }
+.status { font-size: 0.85rem; padding: 0.35rem 0.7rem; border-radius: 999px; border: 1px solid var(--line); white-space: nowrap; }
+.status.ready { color: var(--ok); border-color: var(--ok); }
+.status.failed { color: var(--error); border-color: var(--error); }
+
+main {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); gap: 1.25rem;
+  padding: 1.25rem 1.5rem; max-width: 1400px; margin: 0 auto;
+}
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 1rem 1.1rem; min-width: 0; }
+.panel-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 0.75rem; }
+
+.samples { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-bottom: 0.6rem; }
+button {
+  font: inherit; font-size: 0.88rem; padding: 0.35rem 0.75rem; border-radius: 6px;
+  border: 1px solid var(--line); background: transparent; color: var(--ink); cursor: pointer;
+}
+button:hover:not(:disabled) { border-color: var(--accent); }
+button:focus-visible, textarea:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 600; margin-left: auto; }
+button:disabled { opacity: 0.5; cursor: not-allowed; }
+
+textarea {
+  width: 100%; font: inherit; font-size: 0.95rem; padding: 0.6rem 0.7rem; resize: vertical;
+  border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--ink);
+}
+.highlighted, .redacted {
+  white-space: pre-wrap; overflow-wrap: anywhere; font-size: 0.95rem; padding: 0.6rem 0.7rem;
+  border: 1px dashed var(--line); border-radius: 8px; margin-top: 0.6rem; min-height: 3rem;
+}
+.highlighted:empty { display: none; }
+.placeholder-text { color: var(--muted); }
+
+mark.pii {
+  background: var(--pii-bg); color: inherit; border-bottom: 2px solid var(--pii-line);
+  border-radius: 3px; padding: 0 1px;
+}
+mark.pii .lbl { font-size: 0.7em; font-weight: 600; color: var(--pii-line); margin-left: 3px; vertical-align: super; }
+.tag { background: var(--tag-bg); color: var(--tag-ink); border-radius: 4px; padding: 0 3px; font-weight: 600; font-size: 0.88em; }
+
+.controls { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; margin-top: 0.8rem; }
+.controls label { font-size: 0.9rem; }
+.controls output { font-variant-numeric: tabular-nums; font-weight: 600; }
+.toggle { display: flex; align-items: center; gap: 0.3rem; }
+.hint { margin: 0.5rem 0 0; color: var(--muted); font-size: 0.82rem; }
+
+.error { color: var(--error); font-size: 0.9rem; margin-top: 0.5rem; }
+.log { padding-left: 1.2rem; margin: 0; display: grid; gap: 0.5rem; }
+.log li { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 0.9rem; }
+.log .meta { display: block; color: var(--muted); font-size: 0.8rem; }
+
+details { margin-top: 1rem; }
+summary { cursor: pointer; color: var(--muted); font-size: 0.9rem; }
+pre { font-size: 0.8rem; background: var(--bg); padding: 0.6rem; border-radius: 6px; overflow: auto; max-height: 18rem; }
+
+footer { padding: 0 1.5rem 1.25rem; max-width: 1400px; margin: 0 auto; }

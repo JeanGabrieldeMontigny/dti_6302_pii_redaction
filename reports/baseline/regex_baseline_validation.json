@@ -6,12 +6,12 @@
   "char_recall": 0.4653138936096807,
   "type_macro_f1": 0.3777646241526624,
   "type_accuracy": 0.8974530581892545,
-  "ms_per_doc": 0.12912895440993305,
-  "run_id": "5ba6c773ffc0498fa67e70acb9a3988a",
+  "ms_per_doc": 0.287059564598983,
+  "run_id": "a461175483f14a0fa37821b29ad189d9",
+  "tracking_uri": "sqlite:///mlflow.db",
   "data_version": "658e29cded93",
-  "git_commit": "9b3b66c",
+  "git_commit": "d4bf5f1",
   "git_dirty": "false",
-  "airflow_dag_run_id": "manual__2026-11-13T21:15:53.349815+00:00",
   "model_family": "rules",
   "eval_split": "validation"
 }

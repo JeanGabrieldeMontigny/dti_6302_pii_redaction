@@ -1,0 +1,13 @@
+# E4 - E2 with a recall-weighted loss: non-PII characters (tag O) count 0.3 in the training loss,
+# so missing PII costs relatively more (missed PII reaches the provider; over-redaction only
+# costs context). The decision threshold is then tuned on validation by the decode sweep, and the
+# chosen setting is applied with `make evaluate DECODE=best`. Validation loss stays unweighted, so
+# early stopping and loss curves remain comparable with E2.
+extends: ../default.yaml
+
+model:
+  name: e4_dilated_cnn_recall
+  arch: dilated_cnn
+
+train:
+  o_class_weight: 0.3

@@ -33,6 +33,47 @@ evaluation:
   # by predicted spans (of any type). 1.0 = fully redacted.
   min_coverage: 1.0
   slice_columns: [locale, document_format, domain]
+  # Decoding settings scored after every Keras training run (no retraining needed):
+  # recall/precision curve in reports/experiments/<experiment>_decode_sweep.{csv,png}.
+  decode_sweep:
+    # 0.02 and 0.05: E2's best setting (0.1) was at the low edge of the original grid.
+    thresholds: [0.02, 0.05, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8]
+    word_snap: [false, true]
+    # Proposed precision target (docs plan, section 3; not yet agreed by the team). The sweep
+    # reports the highest-recall setting that meets it.
+    min_char_precision: 0.85
+
+# --- Keras character tagger (checkpoint 3). Experiment configs in configs/experiments/ extend this
+# file and override only what they change.
+features:
+  min_char_freq: 5        # code points seen fewer times in train map to UNK
+  window: 512             # characters per model input window
+  stride: 384             # window step; overlap = window - stride
+
+model:
+  name: dilated_cnn       # MLflow run name and model-version prefix
+  arch: dilated_cnn       # cnn_small | dilated_cnn
+  embed_dim: 64
+  filters: 128
+  kernel_size: 3
+  dilations: [1, 2, 4, 8, 1, 2, 4, 8]
+  dropout: 0.1
+
+train:
+  train_fraction: 1.0     # share of training uids used (subset experiments)
+  epochs: 10
+  batch_size: 64
+  learning_rate: 0.002
+  o_class_weight: 1.0     # loss weight of non-PII characters (< 1 favours recall)
+  early_stopping_patience: 2
+  # Back up the training state after every epoch; re-running an interrupted training continues
+  # from its last completed epoch (same MLflow run). false = discard any backup and start over.
+  resume: true
+  report_dir: reports/experiments
+
+decode:
+  threshold: 0.5          # redact a char when 1 - P(O) >= threshold
+  word_snap: false        # extend spans to whole words
 
 tracking:
   tracking_uri: sqlite:///mlflow.db
@@ -41,3 +82,25 @@ tracking:
 
 artifacts:
   dir: artifacts
+
+# --- Monitoring (checkpoint 4): privacy-safe telemetry from the web app, compared with the
+# deployed model's reference profile (validation documents). See src/monitoring/report.py.
+monitoring:
+  telemetry_path: artifacts/telemetry/events.jsonl        # written by `make serve`
+  simulated_telemetry_path: artifacts/telemetry/simulated.jsonl
+  report_dir: reports/monitoring
+  reference_docs: 1000      # validation documents behind each model's reference profile
+  thresholds:
+    min_events: 20          # a day is evaluated only with this many redactions
+    # Prediction-signal limits come from bootstrapping same-size samples of the reference
+    # (its own sampling noise); the fixed values below are floors.
+    bootstrap_quantile: 0.995
+    bootstrap_samples: 1000
+    unk_rate_abs: 0.005     # UNK rate alert: above max(abs, ratio x reference)
+    unk_rate_ratio: 3.0
+    label_js_distance: 0.2  # label mix vs reference (Jensen-Shannon distance, base 2)
+    spans_per_1k_ratio_min: 0.5   # under-redaction: below this share of the reference
+    spans_per_1k_ratio_max: 1.25  # over-redaction: above this multiple of the reference
+    low_conf_margin: 0.10   # low-confidence span share above reference + margin
+    latency_p95_ms: 500     # operational target: redaction must not delay sending
+    error_rate: 0.05

@@ -1,0 +1,13 @@
+# E2a - ablation: E2's residual dilated CNN with E1's training budget (10% of the training personas,
+# 3 epochs). E1 -> E2 changed the architecture *and* the data/epochs at once; with E2a:
+#   E1 vs E2a = effect of the architecture (same data, same epochs)
+#   E2a vs E2 = effect of more data and longer training (same architecture)
+extends: ../default.yaml
+
+model:
+  name: e2a_dilated_cnn_subset
+  arch: dilated_cnn
+
+train:
+  train_fraction: 0.1
+  epochs: 3
