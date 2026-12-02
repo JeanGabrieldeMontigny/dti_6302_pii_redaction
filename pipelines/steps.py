@@ -245,7 +245,7 @@ def _write_summary(
     summary = {k: v for k, v in result.items() if k not in ("per_label", "slices")}
     summary |= {
         "run_id": run_id,
-        "tracking_uri": mlflow.get_tracking_uri(),
+        "tracking_uri": portable_uri(mlflow.get_tracking_uri()),
         "data_version": manifest["data_version"],
         **(extra or {}),
         **tags,
@@ -894,6 +894,18 @@ def promote(cfg: dict, model: str | None = None, decode: str = "configured") -> 
     (out / f"{CHAMPION_ALIAS}.json").write_text(json.dumps(record, indent=2) + "\n")
     log.info("%s@%s -> version %s (%s)", REGISTERED_MODEL, CHAMPION_ALIAS, version, model_dir.name)
     return record
+
+
+def portable_uri(uri: str) -> str:
+    """A tracking URI for committed reports: relative to the repository when the store is inside
+    it, so reports don't record machine-specific absolute paths (or user names)."""
+    from src.config import PROJECT_ROOT
+
+    for scheme in ("sqlite:///", "file://"):
+        prefix = f"{scheme}{PROJECT_ROOT.as_posix()}/"
+        if uri.startswith(prefix):
+            return scheme + uri[len(prefix) :]
+    return uri
 
 
 def _round(x: float | None, digits: int = 4) -> float | None:

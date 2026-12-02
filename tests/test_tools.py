@@ -219,3 +219,11 @@ def test_epoch_history_and_best_epoch(tmp_path):
 def test_epoch_history_empty_and_without_validation():
     assert epoch_history(FakeMlflowClient({}), "run").empty
     assert best_epoch(pd.DataFrame({"epoch": [1, 2], "loss": [0.5, 0.4]})) is None
+
+
+def test_reports_record_a_portable_tracking_uri():
+    from pipelines.steps import portable_uri
+    from src.config import PROJECT_ROOT
+
+    assert portable_uri(f"sqlite:///{PROJECT_ROOT.as_posix()}/mlflow.db") == "sqlite:///mlflow.db"
+    assert portable_uri("sqlite:////state/mlflow/mlflow.db") == "sqlite:////state/mlflow/mlflow.db"

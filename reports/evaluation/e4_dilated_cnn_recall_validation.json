@@ -8,7 +8,7 @@
   "type_accuracy": 0.9853528965342777,
   "ms_per_doc": 4.922345192436107,
   "run_id": "fb3ab9501c3140dfbe3d4ebe9063166e",
-  "tracking_uri": "sqlite:////Users/j-g/git/dti_6302_pii_redaction/mlflow.db",
+  "tracking_uri": "sqlite:///mlflow.db",
   "data_version": "658e29cded93",
   "decode": "configured",
   "model_version": "e4_dilated_cnn_recall-b6978830",
