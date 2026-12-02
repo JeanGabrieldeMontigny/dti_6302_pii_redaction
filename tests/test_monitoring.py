@@ -230,3 +230,12 @@ def test_minute_windows_for_the_live_dashboard(reference):
     assert [w["window"][11:] for w in report["windows"]] == ["10:00", "10:15", "10:30", "10:45"]
     assert all("limits" in w["profile"] for w in report["windows"])  # 7-8 events: evaluated
     assert "_null_cache" not in report["references"]["m-1"]  # internal cache stays internal
+
+
+def test_dashboard_thresholds_match_the_config():
+    """The web server cannot read YAML (no packages in its image), so /monitor uses the defaults
+    in report.py: they must equal configs/default.yaml's monitoring.thresholds."""
+    from src.config import load_config
+    from src.monitoring.report import DEFAULT_THRESHOLDS
+
+    assert load_config()["monitoring"]["thresholds"] == DEFAULT_THRESHOLDS

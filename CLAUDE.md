@@ -94,6 +94,13 @@ exist on every machine.
   so each limit is the more lenient of the two (min for the lower spans limit).
   UNK rate barely moves for French (accents are in the vocabulary): it catches new scripts, not
   new Latin-alphabet languages.
+- **Live dashboard:** `/monitor` in the web server (`web/monitor.html`, `web/src/monitor.js`,
+  `GET /api/monitor` in `src/serving/server.py`) runs `report.py` over the collected telemetry
+  in 5 / 15 / 60-minute or daily windows. `profile.py` and `report.py` must stay
+  **standard-library only**: the web image has no packages, and the image test calls
+  `/api/monitor` under `python -S`. NumPy is only imported lazily in `redaction_stats`.
+  The server uses `report.DEFAULT_THRESHOLDS`, which a test keeps equal to the config.
+  `PII_MONITOR_TOKEN` protects the API.
 - **Architecture diagram:** Mermaid source in README (Architecture). `reports/figures/architecture.png`
   is a render of it (`make diagram`: mermaid 11 in headless Chromium): re-render after editing
   the diagram.

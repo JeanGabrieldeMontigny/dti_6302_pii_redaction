@@ -586,6 +586,19 @@ make monitor                    # Windows: scripts\run.cmd monitor   (telemetry 
 make monitor-simulate MODEL=e2  # Windows: scripts\run.cmd monitor-simulate -Model e2
 ```
 
+**Live dashboard:** while `make serve` (or the Docker / Azure app) runs, open
+<http://localhost:8000/monitor>. It shows the same report, recomputed from the collected
+telemetry and refreshed every 5 seconds:
+
+- **Window:** 5 minutes, 15 minutes, 1 hour or 1 day.
+- **Evaluate from:** the minimum number of redactions before a window is evaluated (default 20).
+  For a live demo, use 5-minute windows and evaluate from 5 or 10 redactions.
+- **Demo:** send a few French-Canadian prompts from `/chat` or the demo page (the *Français*
+  sample), and the label-drift and over-redaction alerts appear in the current window.
+
+Set `PII_MONITOR_TOKEN` (environment or `.env`) to protect the data, then open
+`/monitor#token=<token>`. `make azure-deploy` passes the token as a Container Apps secret.
+
 `monitor` writes `reports/monitoring/live.{md,json,png}` from `artifacts/telemetry/events.jsonl`.
 `monitor-simulate` runs the real model on a **simulated week**: four normal days of validation
 prompts, two days where half the prompts are French-Canadian (synthetic, out of the training

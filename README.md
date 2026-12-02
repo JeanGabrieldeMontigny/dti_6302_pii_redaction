@@ -331,7 +331,7 @@ flowchart LR
   subgraph MON["Monitoring"]
     direction TB
     TEL[("telemetry JSONL<br/>statistics, no text<br/>local or Azure Files")]
-    MREP[monitor<br/>proxies vs reference<br/>calibrated alerts → actions]
+    MREP["/monitor live dashboard<br/>+ make monitor reports<br/>proxies vs reference<br/>calibrated alerts → actions"]
     TEL --> MREP
   end
 
@@ -691,6 +691,34 @@ Prediction-signal limits are calibrated by bootstrapping same-size samples of th
 percentile), since daily sampling noise alone moves the label mix. `make monitor-simulate` runs the
 real model on a simulated week (normal days, French-Canadian drift, CPU-fallback latency) to show
 the alerts and actions; see `reports/monitoring/`.
+
+### Live dashboard: `/monitor`
+
+The web server computes the same report continuously from the telemetry it collects and serves
+it at **`/monitor`** (locally `make serve`, then <http://localhost:8000/monitor>; on Azure, the
+app's URL + `/monitor`):
+
+- one chart per signal with its limit, with alerts in red;
+- the latest window's alerts with their actions;
+- an alerts table.
+
+The page refreshes every 5 seconds. Windows can be 5 minutes, 15 minutes, an hour or a day.
+Short windows give a live demo something to evaluate: send French-Canadian prompts from the chat
+and the label-drift and over-redaction alerts fire within one window.
+
+![Live monitoring dashboard: normal traffic, then French-Canadian drift](reports/figures/monitoring_dashboard.png)
+
+*Screenshot: the selected model's simulated telemetry, replayed over two hours (90 minutes of
+normal prompts, then 30 minutes of French-Canadian prompts), in 15-minute windows.*
+
+- **Same code as the report.** `src/monitoring/report.py` and `profile.py` use only the standard
+  library, so the server, which installs no Python packages, runs exactly the code behind
+  `make monitor`.
+- **Statistics only.** The page holds no data itself. `GET /api/monitor` returns aggregate
+  statistics, never text.
+- **Access.** With `PII_MONITOR_TOKEN` set, the API requires the token. Open
+  `/monitor#token=...`: the URL fragment never reaches the server or its logs. `azure-deploy`
+  stores the token as a secret and warns when it is unset.
 
 ## Testing
 
