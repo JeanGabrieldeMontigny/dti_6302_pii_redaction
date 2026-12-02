@@ -1,7 +1,8 @@
 {
-  "days": [
+  "window_minutes": 1440,
+  "windows": [
     {
-      "day": "2026-12-01",
+      "window": "2026-12-01",
       "model_versions": [
         "e2_dilated_cnn-c248229c"
       ],
@@ -18,7 +19,7 @@
         "unk_rate": 0.0,
         "spans_per_1k_chars": 9.70404183923335,
         "redacted_char_rate": 0.1369489766921612,
-        "mean_score": 0.8150333333333333,
+        "mean_score": 0.8150316666666666,
         "low_conf_share": 0.27258566978193144,
         "label_share": {
           "account_number": 0.012461059190031152,
@@ -81,19 +82,19 @@
         },
         "limits": {
           "unk_rate": 0.005,
-          "label_js_distance": 0.22864917691111022,
+          "label_js_distance": 0.22357530436219514,
           "spans_per_1k_low": 5.121695904362645,
           "spans_per_1k_high": 12.804239760906613,
           "low_conf_share": 0.3152448657187994,
           "latency_p95_ms": 500,
           "error_rate": 0.05
         },
-        "label_js_distance": 0.18204086541095754
+        "label_js_distance": 0.18204086541095746
       },
       "alerts": []
     },
     {
-      "day": "2026-12-02",
+      "window": "2026-12-02",
       "model_versions": [
         "e2_dilated_cnn-c248229c"
       ],
@@ -175,19 +176,19 @@
         },
         "limits": {
           "unk_rate": 0.005,
-          "label_js_distance": 0.22864917691111022,
+          "label_js_distance": 0.22357530436219514,
           "spans_per_1k_low": 5.121695904362645,
           "spans_per_1k_high": 12.804239760906613,
           "low_conf_share": 0.3152448657187994,
           "latency_p95_ms": 500,
           "error_rate": 0.05
         },
-        "label_js_distance": 0.13413392761084567
+        "label_js_distance": 0.1341339276108457
       },
       "alerts": []
     },
     {
-      "day": "2026-12-03",
+      "window": "2026-12-03",
       "model_versions": [
         "e2_dilated_cnn-c248229c"
       ],
@@ -204,7 +205,7 @@
         "unk_rate": 0.0,
         "spans_per_1k_chars": 10.393079968071415,
         "redacted_char_rate": 0.15575537654552266,
-        "mean_score": 0.8234566666666668,
+        "mean_score": 0.8234549999999999,
         "low_conf_share": 0.23510971786833856,
         "label_share": {
           "account_number": 0.006269592476489028,
@@ -267,7 +268,7 @@
         },
         "limits": {
           "unk_rate": 0.005,
-          "label_js_distance": 0.22864917691111022,
+          "label_js_distance": 0.22357530436219514,
           "spans_per_1k_low": 5.121695904362645,
           "spans_per_1k_high": 12.804239760906613,
           "low_conf_share": 0.3152448657187994,
@@ -279,7 +280,7 @@
       "alerts": []
     },
     {
-      "day": "2026-12-04",
+      "window": "2026-12-04",
       "model_versions": [
         "e2_dilated_cnn-c248229c"
       ],
@@ -296,7 +297,7 @@
         "unk_rate": 0.0,
         "spans_per_1k_chars": 9.916245861874323,
         "redacted_char_rate": 0.13108904636226335,
-        "mean_score": 0.8605349999999999,
+        "mean_score": 0.860535,
         "low_conf_share": 0.19692307692307692,
         "label_share": {
           "account_number": 0.013846153846153847,
@@ -361,19 +362,19 @@
         },
         "limits": {
           "unk_rate": 0.005,
-          "label_js_distance": 0.22864917691111022,
+          "label_js_distance": 0.22357530436219514,
           "spans_per_1k_low": 5.121695904362645,
           "spans_per_1k_high": 12.804239760906613,
           "low_conf_share": 0.3152448657187994,
           "latency_p95_ms": 500,
           "error_rate": 0.05
         },
-        "label_js_distance": 0.19686913596773287
+        "label_js_distance": 0.19686913596773284
       },
       "alerts": []
     },
     {
-      "day": "2026-12-05",
+      "window": "2026-12-05",
       "model_versions": [
         "e2_dilated_cnn-c248229c"
       ],
@@ -390,7 +391,7 @@
         "unk_rate": 0.0011341326004809344,
         "spans_per_1k_chars": 14.977670903469598,
         "redacted_char_rate": 0.1697786499484713,
-        "mean_score": 0.729065,
+        "mean_score": 0.7290683333333334,
         "low_conf_share": 0.30504587155963303,
         "label_share": {
           "account_number": 0.0045871559633027525,
@@ -451,20 +452,20 @@
         },
         "limits": {
           "unk_rate": 0.005,
-          "label_js_distance": 0.22864917691111022,
+          "label_js_distance": 0.22357530436219514,
           "spans_per_1k_low": 5.121695904362645,
           "spans_per_1k_high": 12.804239760906613,
           "low_conf_share": 0.3152448657187994,
           "latency_p95_ms": 500,
           "error_rate": 0.05
         },
-        "label_js_distance": 0.31929497012431957
+        "label_js_distance": 0.3192949701243196
       },
       "alerts": [
         {
           "signal": "label_drift",
           "value": 0.3193,
-          "threshold": 0.2286,
+          "threshold": 0.2236,
           "detail": "label mix vs reference (JS distance)",
           "action": "Prediction mix shifted: replay synthetic prompts for the new population, check per-label recall, retrain if the population changed."
         },
@@ -478,7 +479,7 @@
       ]
     },
     {
-      "day": "2026-12-06",
+      "window": "2026-12-06",
       "model_versions": [
         "e2_dilated_cnn-c248229c"
       ],
@@ -495,7 +496,7 @@
         "unk_rate": 0.0011451307947505946,
         "spans_per_1k_chars": 13.358386424356302,
         "redacted_char_rate": 0.152142015795191,
-        "mean_score": 0.7196833333333335,
+        "mean_score": 0.7196816666666667,
         "low_conf_share": 0.34285714285714286,
         "label_share": {
           "account_number": 0.002197802197802198,
@@ -557,7 +558,7 @@
         },
         "limits": {
           "unk_rate": 0.005,
-          "label_js_distance": 0.22864917691111022,
+          "label_js_distance": 0.22357530436219514,
           "spans_per_1k_low": 5.121695904362645,
           "spans_per_1k_high": 12.804239760906613,
           "low_conf_share": 0.3152448657187994,
@@ -570,7 +571,7 @@
         {
           "signal": "label_drift",
           "value": 0.2668,
-          "threshold": 0.2286,
+          "threshold": 0.2236,
           "detail": "label mix vs reference (JS distance)",
           "action": "Prediction mix shifted: replay synthetic prompts for the new population, check per-label recall, retrain if the population changed."
         },
@@ -591,7 +592,7 @@
       ]
     },
     {
-      "day": "2026-12-07",
+      "window": "2026-12-07",
       "model_versions": [
         "e2_dilated_cnn-c248229c"
       ],
@@ -670,14 +671,14 @@
         },
         "limits": {
           "unk_rate": 0.005,
-          "label_js_distance": 0.22864917691111022,
+          "label_js_distance": 0.22357530436219514,
           "spans_per_1k_low": 5.121695904362645,
           "spans_per_1k_high": 12.804239760906613,
           "low_conf_share": 0.3152448657187994,
           "latency_p95_ms": 500,
           "error_rate": 0.05
         },
-        "label_js_distance": 0.19331533605180481
+        "label_js_distance": 0.19331533605180476
       },
       "alerts": [
         {

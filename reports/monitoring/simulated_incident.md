@@ -24,9 +24,9 @@ Production has no labels, so these signals are proxies; see `src/monitoring/repo
 
 ## Alerts and actions
 
-- **2026-12-05 · label_drift**: label mix vs reference (JS distance) = 0.3193 (threshold 0.2286). Action: Prediction mix shifted: replay synthetic prompts for the new population, check per-label recall, retrain if the population changed.
+- **2026-12-05 · label_drift**: label mix vs reference (JS distance) = 0.3193 (threshold 0.2236). Action: Prediction mix shifted: replay synthetic prompts for the new population, check per-label recall, retrain if the population changed.
 - **2026-12-05 · over_redaction**: spans per 1k chars (above) = 14.9777 (threshold 12.8042). Action: Over-redaction (users lose context): check for a new input population (drift) and per-label precision; raise the threshold or retrain.
-- **2026-12-06 · label_drift**: label mix vs reference (JS distance) = 0.2668 (threshold 0.2286). Action: Prediction mix shifted: replay synthetic prompts for the new population, check per-label recall, retrain if the population changed.
+- **2026-12-06 · label_drift**: label mix vs reference (JS distance) = 0.2668 (threshold 0.2236). Action: Prediction mix shifted: replay synthetic prompts for the new population, check per-label recall, retrain if the population changed.
 - **2026-12-06 · over_redaction**: spans per 1k chars (above) = 13.3584 (threshold 12.8042). Action: Over-redaction (users lose context): check for a new input population (drift) and per-label precision; raise the threshold or retrain.
 - **2026-12-06 · low_confidence**: share of low-confidence spans = 0.3429 (threshold 0.3152). Action: Model unsure on current inputs: investigate drift; consider a lower threshold (more recall) until retrained.
 - **2026-12-07 · latency**: p95 latency (ms) = 4910.065 (threshold 500). Action: Check the backend mix (no WebGL -> CPU fallback); enable WASM or ship a smaller model.
