@@ -182,7 +182,7 @@ async function refresh() {
     const res = await fetch(url, { headers: token() ? { Authorization: `Bearer ${token()}` } : {} });
     if (res.status === 401) {
       el.tokenForm.hidden = false;
-      el.status.textContent = "Token required";
+      el.status.textContent = token() ? "Wrong token" : "Token required";
       el.status.className = "status failed";
       return;
     }
