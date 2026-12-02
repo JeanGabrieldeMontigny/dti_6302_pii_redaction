@@ -160,6 +160,77 @@ def test_telemetry_is_validated_and_stored_without_text(server):
     assert "Joseph" not in (tmp / "events.jsonl").read_text()
 
 
+REFERENCE = {
+    "model_version": "e2-1234abcd",
+    "n_redactions": 4,
+    "unk_rate": 0.0,
+    "spans_per_1k_chars": 12.3,
+    "low_conf_share": 0.05,
+    "mean_score": 0.95,
+    "label_share": {"email": 0.5, "first_name": 0.5},
+    "docs": [
+        {
+            "n_chars": 162,
+            "n_spans": 2,
+            "low_conf_spans": 0,
+            "label_counts": {"email": 1, "first_name": 1},
+        }
+    ]
+    * 4,
+}
+
+
+def test_monitor_dashboard_reports_windows_behind_a_token(tmp_path):
+    """/api/monitor runs the monitoring report over the collected telemetry; with a token set,
+    it answers only to that token. The page itself holds no data."""
+    model_dir = tmp_path / "model"
+    model_dir.mkdir()
+    for name in ("model.json", "preprocessing.json"):
+        (model_dir / name).write_text("{}")
+    (model_dir / "model_card.json").write_text(json.dumps({"model_version": "e2-1234abcd"}))
+    (model_dir / "monitoring_reference.json").write_text(json.dumps(REFERENCE))
+    tfjs = tmp_path / "tfjs"
+    tfjs.mkdir()
+    (tfjs / "tf.fesm.min.js").write_text("export {};")
+    srv = make_server(
+        model_dir, tmp_path / "e.jsonl", "127.0.0.1", 0, tfjs_dir=tfjs, monitor_token="s3cret"
+    )
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{srv.server_address[1]}"
+
+    def monitor(query, token="s3cret"):
+        req = urllib.request.Request(url + "/api/monitor" + query)
+        if token:
+            req.add_header("Authorization", f"Bearer {token}")
+        try:
+            with urllib.request.urlopen(req) as r:
+                return r.status, json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            return e.code, json.loads(e.read())
+
+    try:
+        for _ in range(6):
+            event = EVENT | {"model_version": "e2-1234abcd"}
+            assert _post(url + "/api/telemetry", json.dumps(event).encode())[0] == 202
+        assert monitor("?window=5&min_events=5", token=None)[0] == 401
+        assert monitor("?window=5&min_events=5", token="wrong")[0] == 401
+        assert monitor("?window=7")[0] == 400
+        status, data = monitor("?window=5&min_events=5")
+        assert status == 200 and data["has_reference"] and data["totals"]["events"] == 6
+        latest = data["windows"][-1]
+        assert latest["n_redactions"] == 6 and latest["evaluated"]
+        assert set(latest["limits"]) >= {"label_js_distance", "spans_per_1k_low"}
+        assert "Joseph" not in json.dumps(data)
+        _, data = monitor("?window=15&min_events=20")  # cached per settings, not shared
+        assert not data["windows"][-1]["evaluated"] and data["window_minutes"] == 15
+        for path in ("/monitor", "/monitor.css", "/src/monitor.js"):
+            assert _get(url + path)[0] == 200, path
+        assert _get(url + "/model/monitoring_reference.json")[0] == 404  # server-side only
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
 @web_test(browser=True)
 def test_web_app_in_a_browser(tmp_path):
     """Full deployment smoke test: export a model, serve it, redact and send in Chromium."""
@@ -219,6 +290,7 @@ def test_web_image_files_are_enough_without_packages(tmp_path):
     model.mkdir(parents=True)
     for name in ("model.json", "preprocessing.json"):
         (model / name).write_text("{}")
+    (model / "monitoring_reference.json").write_text(json.dumps(REFERENCE))
 
     script = (
         "import json, sys, threading, urllib.request\n"
@@ -229,9 +301,11 @@ def test_web_image_files_are_enough_without_packages(tmp_path):
         "threading.Thread(target=srv.serve_forever, daemon=True).start()\n"
         "base = 'http://127.0.0.1:%d' % srv.server_address[1]\n"
         "for path in ('/', '/app.css', '/src/app.js', '/src/redactor.js', '/chat', '/chat.css',\n"
-        "             '/src/chat.js', '/src/vault.js',\n"
-        "             '/vendor/tfjs/tf.fesm.min.js', '/model/model.json'):\n"
+        "             '/src/chat.js', '/src/vault.js', '/monitor', '/monitor.css',\n"
+        "             '/src/monitor.js', '/vendor/tfjs/tf.fesm.min.js', '/model/model.json'):\n"
         "    assert urllib.request.urlopen(base + path).status == 200, path\n"
+        "report = json.load(urllib.request.urlopen(base + '/api/monitor?window=60&min_events=1'))\n"
+        "assert report['has_reference'] and report['windows'] == []\n"
         "print(json.load(urllib.request.urlopen(base + '/api/health'))['model_version'])\n"
     )
     proc = subprocess.run(

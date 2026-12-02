@@ -21,18 +21,27 @@ from the reference by sampling noise alone (a few hundred spans over 55 labels),
 grows as volume falls. The reference stores per-document counts (no text), so the report
 bootstraps same-size samples of the reference and fires when a day is beyond the
 ``bootstrap_quantile`` of that null distribution (the configured values act as floors).
-A day is evaluated only with at least ``min_events`` redactions.
+A window is evaluated only with at least ``min_events`` redactions.
+
+Windows are days by default (``make monitor``). The live dashboard (``/monitor`` in the web
+server) also uses minute or hourly windows. The module uses only the standard library, so the
+server, which installs no Python packages, runs exactly this code.
 """
 
 from __future__ import annotations
 
 import json
+import random
 from collections import defaultdict
+from datetime import datetime, timedelta
 from pathlib import Path
 
-import numpy as np
+from src.monitoring.profile import js_distance, percentile, profile
 
-from src.monitoring.profile import js_distance, profile
+DAY_MINUTES = 24 * 60
+# Bootstrap samples are at most this many documents: beyond it the null band is already narrow,
+# and a larger sample would only make it narrower (so capping is slightly conservative).
+BOOTSTRAP_MAX_DOCS = 1000
 
 DEFAULT_THRESHOLDS = {
     "min_events": 20,
@@ -68,15 +77,21 @@ ACTIONS = {
 
 def null_limits(reference: dict, n_docs: int, t: dict, seed: int = 0) -> dict | None:
     """Limits for the prediction signals from the reference's own sampling noise: bootstrap
-    ``n_docs``-document samples of the reference documents."""
+    ``n_docs``-document samples of the reference documents (at most ``BOOTSTRAP_MAX_DOCS``).
+    Cached in the reference per sample size, since the dashboard asks again every few seconds."""
     docs = reference.get("docs")
     if not docs:
         return None
-    rng = np.random.default_rng(seed)
+    n = min(n_docs, BOOTSTRAP_MAX_DOCS)
     q = t["bootstrap_quantile"]
+    key = (n, seed, q, int(t["bootstrap_samples"]))
+    cache = reference.setdefault("_null_cache", {})
+    if key in cache:
+        return cache[key]
+    rng = random.Random(seed)
     js, rate, low = [], [], []
     for _ in range(int(t["bootstrap_samples"])):
-        sample = [docs[i] for i in rng.integers(0, len(docs), size=n_docs)]
+        sample = [docs[rng.randrange(len(docs))] for _ in range(n)]
         labels: dict = {}
         for d in sample:
             for k, v in d["label_counts"].items():
@@ -86,12 +101,13 @@ def null_limits(reference: dict, n_docs: int, t: dict, seed: int = 0) -> dict | 
         js.append(js_distance({k: v / spans for k, v in labels.items()}, reference["label_share"]))
         rate.append(1000 * spans / chars)
         low.append(sum(d["low_conf_spans"] for d in sample) / spans if spans else 0.0)
-    return {
-        "label_js_distance": float(np.quantile(js, q)),
-        "spans_per_1k_low": float(np.quantile(rate, 1 - q)),
-        "spans_per_1k_high": float(np.quantile(rate, q)),
-        "low_conf_share": float(np.quantile(low, q)),
+    cache[key] = {
+        "label_js_distance": percentile(js, 100 * q),
+        "spans_per_1k_low": percentile(rate, 100 * (1 - q)),
+        "spans_per_1k_high": percentile(rate, 100 * q),
+        "low_conf_share": percentile(low, 100 * q),
     }
+    return cache[key]
 
 
 def limits_for(current: dict, reference: dict, t: dict) -> dict:
@@ -193,32 +209,56 @@ def evaluate(current: dict, reference: dict, t: dict) -> list[dict]:
     return alerts
 
 
-def daily(events: list[dict]) -> dict[str, list[dict]]:
-    by_day: dict[str, list[dict]] = defaultdict(list)
+def window_start(received_at: str, minutes: int = DAY_MINUTES) -> str:
+    """The window an event falls in: its UTC day (``2026-12-01``) or, for shorter windows, the
+    window's start (``2026-12-01T14:15``)."""
+    if minutes >= DAY_MINUTES:
+        return received_at[:10]
+    t = datetime.fromisoformat(received_at).replace(second=0, microsecond=0)
+    t -= timedelta(minutes=(t.hour * 60 + t.minute) % minutes)
+    return t.strftime("%Y-%m-%dT%H:%M")
+
+
+def by_window(events: list[dict], minutes: int = DAY_MINUTES) -> dict[str, list[dict]]:
+    groups: dict[str, list[dict]] = defaultdict(list)
     for e in events:
-        by_day[e["received_at"][:10]].append(e)
-    return dict(sorted(by_day.items()))
+        groups[window_start(e["received_at"], minutes)].append(e)
+    return dict(sorted(groups.items()))
 
 
-def build_report(events: list[dict], references: dict[str, dict], thresholds: dict) -> dict:
-    """Per-day profiles and alerts. ``references``: model_version -> reference profile."""
-    days = []
-    for day, evs in daily(events).items():
+def build_report(
+    events: list[dict],
+    references: dict[str, dict],
+    thresholds: dict,
+    window_minutes: int = DAY_MINUTES,
+) -> dict:
+    """Profiles and alerts per window (default: per day). ``references``: model_version ->
+    reference profile."""
+    windows = []
+    for start, evs in by_window(events, window_minutes).items():
         versions = sorted({e["model_version"] for e in evs})
         ref = next((references[v] for v in versions if v in references), None)
         current = profile(evs)
         alerts = evaluate(current, ref, thresholds) if ref else []
-        days.append(
+        windows.append(
             {
-                "day": day,
+                "window": start,
                 "model_versions": versions,
                 "has_reference": ref is not None,
                 "profile": current,
                 "alerts": alerts,
             }
         )
-    summary = {v: {k: x for k, x in r.items() if k != "docs"} for v, r in references.items()}
-    return {"days": days, "references": summary, "thresholds": DEFAULT_THRESHOLDS | thresholds}
+    summary = {
+        v: {k: x for k, x in r.items() if k not in ("docs", "_null_cache")}
+        for v, r in references.items()
+    }
+    return {
+        "window_minutes": window_minutes,
+        "windows": windows,
+        "references": summary,
+        "thresholds": DEFAULT_THRESHOLDS | thresholds,
+    }
 
 
 def _fmt(x, digits=3):
@@ -228,23 +268,27 @@ def _fmt(x, digits=3):
 
 
 def render_markdown(report: dict, title: str = "Monitoring report") -> str:
+    minutes = report.get("window_minutes", DAY_MINUTES)
+    unit = "day" if minutes >= DAY_MINUTES else f"{minutes}-minute window"
     lines = [
         f"# {title}",
         "",
         "Generated by `make monitor` from privacy-safe telemetry (statistics only, no text).",
-        "Each day is compared with the deployed model's reference profile (validation documents).",
+        f"Each {unit} is compared with the deployed model's reference profile (validation "
+        "documents).",
         "Production has no labels, so these signals are proxies; see `src/monitoring/report.py`.",
         "",
-        "## Signals per day",
+        f"## Signals per {unit}",
         "",
-        "| Day | Events | Errors | UNK rate | Label JS | Spans/1k | Low-conf | p95 ms | Alerts |",
+        f"| {unit.capitalize()} | Events | Errors | UNK rate | Label JS | Spans/1k | Low-conf "
+        "| p95 ms | Alerts |",
         "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |",
     ]
-    for d in report["days"]:
+    for d in report["windows"]:
         p = d["profile"]
         alerts = ", ".join(a["signal"] for a in d["alerts"]) or "none"
         lines.append(
-            f"| {d['day']} | {p['n_events']} | {_fmt(p['error_rate'])} "
+            f"| {d['window']} | {p['n_events']} | {_fmt(p['error_rate'])} "
             f"| {_fmt(p.get('unk_rate'), 4)} "
             f"| {_fmt(p.get('label_js_distance'))} | {_fmt(p.get('spans_per_1k_chars'), 2)} "
             f"| {_fmt(p.get('low_conf_share'))} | {_fmt(p.get('latency_p95_ms'), 0)} | {alerts} |"
@@ -260,7 +304,7 @@ def render_markdown(report: dict, title: str = "Monitoring report") -> str:
                 f"| {_fmt(r['spans_per_1k_chars'], 2)} | {_fmt(r['low_conf_share'])} "
                 f"| {_fmt(r['mean_score'])} |"
             )
-    fired = [(d["day"], a) for d in report["days"] for a in d["alerts"]]
+    fired = [(d["window"], a) for d in report["windows"] for a in d["alerts"]]
     lines += ["", "## Alerts and actions", ""]
     if not fired:
         lines.append("No alerts.")
@@ -287,8 +331,8 @@ def plot(report: dict, path: Path) -> None:
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
-    days = report["days"]
-    labels = [d["day"][5:] for d in days]
+    days = report["windows"]
+    labels = [d["window"][5:] for d in days]
     panels = [  # title, value key, limit keys, alert signals
         ("UNK rate", "unk_rate", ["unk_rate"], {"unk_rate"}),
         ("Label mix (JS distance)", "label_js_distance", ["label_js_distance"], {"label_drift"}),
@@ -320,7 +364,9 @@ def plot(report: dict, path: Path) -> None:
         ax.set_title(title, fontsize=10)
         ax.set_xticks(range(len(labels)), labels, rotation=45, fontsize=8)
         ax.spines[["top", "right"]].set_visible(False)
-    fig.suptitle("Monitoring signals per day (dashed: limit; red: alert)", fontsize=11)
+    minutes = report.get("window_minutes", DAY_MINUTES)
+    unit = "day" if minutes >= DAY_MINUTES else f"{minutes}-minute window"
+    fig.suptitle(f"Monitoring signals per {unit} (dashed: limit; red: alert)", fontsize=11)
     fig.savefig(path, dpi=130)
     plt.close(fig)
 
@@ -367,7 +413,7 @@ def main(argv: list[str] | None = None) -> None:
         "live",
         "Monitoring report",
     )
-    alerts = {d["day"]: [a["signal"] for a in d["alerts"]] for d in report["days"]}
+    alerts = {d["window"]: [a["signal"] for a in d["alerts"]] for d in report["windows"]}
     print(json.dumps({"telemetry": str(path), **out, "alerts": alerts}, indent=2))
 
 

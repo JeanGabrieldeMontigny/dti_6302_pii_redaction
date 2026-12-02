@@ -41,10 +41,10 @@ RUN useradd --create-home --uid 10001 app \
 # Server code: exactly the modules the serving path imports.
 COPY src/__init__.py src/
 COPY src/data/__init__.py src/data/schema.py src/data/
-COPY src/monitoring/__init__.py src/monitoring/telemetry.py src/monitoring/
+COPY src/monitoring/__init__.py src/monitoring/telemetry.py src/monitoring/profile.py src/monitoring/report.py src/monitoring/
 COPY src/serving/__init__.py src/serving/server.py src/serving/llm.py src/serving/limits.py src/serving/
 # Web app (plain ES modules, no build step) and the one TF.js bundle it imports.
-COPY web/index.html web/app.css web/chat.html web/chat.css web/
+COPY web/index.html web/app.css web/chat.html web/chat.css web/monitor.html web/monitor.css web/
 COPY web/src web/src
 COPY --from=tfjs /build/node_modules/@tensorflow/tfjs/dist/tf.fesm.min.js web/node_modules/@tensorflow/tfjs/dist/
 
@@ -62,11 +62,12 @@ CMD ["python", "-m", "src.serving.server"]
 # --- Deploy image: the selected model baked in -------------------------------------------------
 #   docker build -f docker/web.Dockerfile --target deploy \
 #     --build-arg MODEL_VERSION=e2_dilated_cnn-c248229c --build-arg GIT_COMMIT=$(git rev-parse --short HEAD) .
-# Only the bundle files the server serves are copied (not parity_fixture.json, which holds
-# validation text).
+# Only the bundle files the server serves are copied, plus the monitoring reference profile
+# (per-document counts, no text) for the /monitor dashboard. parity_fixture.json, which holds
+# validation text, is left out.
 FROM web AS deploy
 ARG MODEL_VERSION
 RUN test -n "$MODEL_VERSION" || { echo "build arg MODEL_VERSION is required" >&2; exit 1; }
-COPY artifacts/web_models/${MODEL_VERSION}/model.json artifacts/web_models/${MODEL_VERSION}/group1-shard1of1.bin artifacts/web_models/${MODEL_VERSION}/preprocessing.json artifacts/web_models/${MODEL_VERSION}/model_card.json /models/${MODEL_VERSION}/
+COPY artifacts/web_models/${MODEL_VERSION}/model.json artifacts/web_models/${MODEL_VERSION}/group1-shard1of1.bin artifacts/web_models/${MODEL_VERSION}/preprocessing.json artifacts/web_models/${MODEL_VERSION}/model_card.json artifacts/web_models/${MODEL_VERSION}/monitoring_reference.json /models/${MODEL_VERSION}/
 ENV PII_MODEL=${MODEL_VERSION}
 LABEL org.opencontainers.image.version=$MODEL_VERSION

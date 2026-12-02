@@ -206,7 +206,7 @@ def main(argv: list[str] | None = None) -> None:
         "simulated_incident",
         f"Monitoring report: simulated production week ({version})",
     )
-    alerts = {d["day"]: [a["signal"] for a in d["alerts"]] for d in report["days"]}
+    alerts = {d["window"]: [a["signal"] for a in d["alerts"]] for d in report["windows"]}
     print(json.dumps({"telemetry": str(path), **out, "alerts": alerts}, indent=2))
 
 

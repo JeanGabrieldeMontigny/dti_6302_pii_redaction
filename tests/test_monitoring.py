@@ -139,8 +139,8 @@ def test_report_groups_by_day_and_writes_files(reference, tmp_path):
         for i in range(30):
             events.append({"received_at": f"{day}T10:{i:02d}:00.000+00:00"} | _event(rng, **kw))
     report = build_report(events, {"m-1": reference}, {})
-    assert [d["day"] for d in report["days"]] == ["2026-12-01", "2026-12-02"]
-    assert [a["signal"] for a in report["days"][1]["alerts"]] == ["latency"]
+    assert [d["window"] for d in report["windows"]] == ["2026-12-01", "2026-12-02"]
+    assert [a["signal"] for a in report["windows"][1]["alerts"]] == ["latency"]
     assert "docs" not in report["references"]["m-1"]  # per-doc counts stay out of the report
     out = write_report(report, tmp_path, "test", "Test report")
     md = (tmp_path / "test.md").read_text()
@@ -195,3 +195,38 @@ def test_simulation_decodes_like_the_deployed_bundle(tmp_path):
     )
     assert deployed_decoding(tagger, tmp_path) == {"threshold": 0.05, "word_snap": True}
     assert tagger.threshold == 0.05 and tagger.word_snap is True
+
+
+def test_stdlib_statistics_match_numpy():
+    """profile.py / report.py run in the web server without NumPy: same numbers as NumPy."""
+    from src.monitoring.profile import percentile
+
+    rng = np.random.default_rng(0)
+    values = rng.gamma(2.0, 50.0, size=137).tolist()
+    for q in (0, 5, 50, 95, 99.5, 100):
+        assert percentile(values, q) == pytest.approx(np.percentile(values, q), rel=1e-12)
+    p = {"a": 0.5, "b": 0.3, "c": 0.2}
+    q = {"a": 0.2, "b": 0.3, "d": 0.5}
+    a = np.array([p.get(k, 0) for k in "abcd"]) + 1e-12
+    b = np.array([q.get(k, 0) for k in "abcd"]) + 1e-12
+    a, b = a / a.sum(), b / b.sum()
+    m = (a + b) / 2
+    expected = np.sqrt((np.sum(a * np.log2(a / m)) + np.sum(b * np.log2(b / m))) / 2)
+    assert js_distance(p, q) == pytest.approx(expected, rel=1e-12)
+
+
+def test_minute_windows_for_the_live_dashboard(reference):
+    from src.monitoring.report import window_start
+
+    assert window_start("2026-12-01T14:23:59.120+00:00", 15) == "2026-12-01T14:15"
+    assert window_start("2026-12-01T14:23:59.120+00:00", 60) == "2026-12-01T14:00"
+    assert window_start("2026-12-01T14:23:59.120+00:00") == "2026-12-01"
+    rng = np.random.default_rng(9)
+    events = [
+        {"received_at": f"2026-12-01T10:{m:02d}:00.000+00:00"} | _event(rng)
+        for m in range(0, 60, 2)
+    ]
+    report = build_report(events, {"m-1": reference}, {"min_events": 5}, window_minutes=15)
+    assert [w["window"][11:] for w in report["windows"]] == ["10:00", "10:15", "10:30", "10:45"]
+    assert all("limits" in w["profile"] for w in report["windows"])  # 7-8 events: evaluated
+    assert "_null_cache" not in report["references"]["m-1"]  # internal cache stays internal

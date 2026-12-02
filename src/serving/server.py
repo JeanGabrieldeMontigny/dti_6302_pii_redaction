@@ -5,10 +5,15 @@ The model runs in the user's browser (TF.js); this server never sees a prompt. I
 - ``/``                  the web app (``web/index.html``, ``web/src/``)
 - ``/chat``              the chat demo (``web/chat.html``): a real LLM conversation where only
                          redacted text, with numbered placeholders, reaches the provider
+- ``/monitor``           the live monitoring dashboard (``web/monitor.html``)
 - ``/vendor/tfjs/``      TensorFlow.js from ``web/node_modules`` (``make web-setup``)
 - ``/model/``            the deployed model bundle (``make export-web``): ``model.json``,
                          weights, ``preprocessing.json``, ``model_card.json``
 - ``GET /api/health``    ``{"status": "ok", "model_version": ...}``
+- ``GET /api/monitor``   the monitoring report over the collected telemetry, per window
+                         (``src/monitoring/report.py``: the same signals, calibrated limits and
+                         actions as ``make monitor``). Statistics only. With
+                         ``PII_MONITOR_TOKEN`` set, it needs ``Authorization: Bearer <token>``
 - ``POST /api/telemetry`` privacy-safe statistics per redaction, validated against a closed schema
                          (``src/monitoring/telemetry.py``) and appended to a JSON Lines file
 - ``POST /api/chat``     the chat demo's LLM proxy (``src/serving/llm.py``): forwards the
@@ -24,15 +29,22 @@ to anyone with the URL, so one client must not exhaust the LLM budget or the tel
 from __future__ import annotations
 
 import argparse
+import hmac
 import json
 import logging
 import mimetypes
 import os
+import threading
+import time
+from collections import Counter
+from datetime import UTC, datetime, timedelta
 from functools import partial
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+from src.monitoring.profile import REFERENCE_FILE, js_distance
+from src.monitoring.report import build_report
 from src.monitoring.telemetry import MAX_EVENT_BYTES, TelemetryError, TelemetryStore, parse_event
 from src.serving import llm
 from src.serving.limits import Limits
@@ -42,7 +54,18 @@ ROOT = Path(__file__).resolve().parents[2]
 WEB_DIR = ROOT / "web"
 TFJS_DIR = WEB_DIR / "node_modules" / "@tensorflow" / "tfjs" / "dist"
 MODEL_FILES = {"model.json", "group1-shard1of1.bin", "preprocessing.json", "model_card.json"}
-STATIC_TOP = {"index.html", "app.css", "chat.html", "chat.css"}
+STATIC_TOP = {"index.html", "app.css", "chat.html", "chat.css", "monitor.html", "monitor.css"}
+# Dashboard windows (minutes) -> how far back to look (minutes).
+MONITOR_WINDOWS = {5: 3 * 60, 15: 12 * 60, 60: 3 * 24 * 60, 24 * 60: 30 * 24 * 60}
+MONITOR_CACHE_SECONDS = 5
+SIGNALS = (
+    "unk_rate",
+    "label_js_distance",
+    "spans_per_1k_chars",
+    "low_conf_share",
+    "latency_p95_ms",
+    "error_rate",
+)
 mimetypes.add_type("text/javascript", ".js")
 mimetypes.add_type("text/javascript", ".mjs")
 
@@ -55,16 +78,84 @@ class App:
         tfjs_dir: Path = TFJS_DIR,
         chat: llm.ChatConfig | None = None,
         limits: Limits | None = None,
+        monitor_token: str | None = None,
     ):
         self.model_dir = model_dir
         self.telemetry = telemetry
         self.tfjs_dir = tfjs_dir
         self.chat = chat
         self.limits = limits or Limits()
+        self.monitor_token = monitor_token or None
         card = model_dir / "model_card.json"
         self.model_version = (
             json.loads(card.read_text())["model_version"] if card.exists() else model_dir.name
         )
+        ref = model_dir / REFERENCE_FILE  # written by export-web, baked into the deploy image
+        self.reference = json.loads(ref.read_text()) if ref.exists() else None
+        self._monitor_cache: dict = {}
+        self._monitor_lock = threading.Lock()
+
+    def monitor(self, window_minutes: int, min_events: int) -> dict:
+        """The dashboard's data: the monitoring report over recent telemetry. Cached for a few
+        seconds, since every open dashboard polls it."""
+        key = (window_minutes, min_events)
+        with self._monitor_lock:
+            hit = self._monitor_cache.get(key)
+            if hit and hit[0] > time.monotonic():
+                return hit[1]
+            payload = self._monitor_payload(window_minutes, min_events)
+            self._monitor_cache[key] = (time.monotonic() + MONITOR_CACHE_SECONDS, payload)
+            return payload
+
+    def _monitor_payload(self, window_minutes: int, min_events: int) -> dict:
+        lookback = MONITOR_WINDOWS[window_minutes]
+        now = datetime.now(UTC)
+        cutoff = (now - timedelta(minutes=lookback)).isoformat(timespec="milliseconds")
+        events = [e for e in self.telemetry.read() if e.get("received_at", "") >= cutoff]
+        refs = {self.model_version: self.reference} if self.reference else {}
+        report = build_report(events, refs, {"min_events": min_events}, window_minutes)
+        ref_share = self.reference["label_share"] if self.reference else None
+        windows = []
+        for w in report["windows"]:
+            p = w["profile"]
+            if ref_share is not None and "label_js_distance" not in p and p.get("label_share"):
+                p["label_js_distance"] = js_distance(p["label_share"], ref_share)  # display only
+            top = sorted(p.get("label_share", {}).items(), key=lambda kv: -kv[1])[:5]
+            windows.append(
+                {
+                    "window": w["window"],
+                    "n_events": p["n_events"],
+                    "n_redactions": p["n_redactions"],
+                    "evaluated": "limits" in p,
+                    "signals": {k: p.get(k) for k in SIGNALS},
+                    "limits": p.get("limits"),
+                    "alerts": w["alerts"],
+                    "top_labels": [[k, round(v, 4)] for k, v in top],
+                    "backends": p.get("backends", {}),
+                }
+            )
+        reference = report["references"].get(self.model_version)
+        return {
+            "model_version": self.model_version,
+            "generated_at": now.isoformat(timespec="seconds"),
+            "window_minutes": window_minutes,
+            "lookback_minutes": lookback,
+            "min_events": min_events,
+            "has_reference": reference is not None,
+            "reference": {
+                k: reference.get(k)
+                for k in ("n_redactions", "unk_rate", "spans_per_1k_chars", "low_conf_share")
+            }
+            if reference
+            else None,
+            "totals": {
+                "events": len(events),
+                "last_event_at": max((e["received_at"] for e in events), default=None),
+                "backends": dict(Counter(e.get("backend", "-") for e in events if "backend" in e)),
+                "model_versions": sorted({e.get("model_version", "-") for e in events}),
+            },
+            "windows": windows,
+        }
 
     def resolve(self, url_path: str) -> Path | None:
         """Map a GET path to a file, or None. Only known directories, no traversal."""
@@ -73,6 +164,8 @@ class App:
             return WEB_DIR / "index.html"
         if path in ("/chat", "/chat/"):
             return WEB_DIR / "chat.html"
+        if path in ("/monitor", "/monitor/"):
+            return WEB_DIR / "monitor.html"
         parts = [p for p in path.split("/") if p]
         if any(p in ("..", ".") or p.startswith(".") for p in parts):
             return None
@@ -147,11 +240,32 @@ class Handler(BaseHTTPRequestHandler):
                     "models": list(self.app.chat.choices) if self.app.chat else [],
                 },
             )
+        if self.path.split("?", 1)[0] == "/api/monitor":
+            return self._monitor()
         file = self.app.resolve(self.path)
         if file is None or not file.is_file():
             return self._json(HTTPStatus.NOT_FOUND, {"error": "not found"})
         ctype = mimetypes.guess_type(file.name)[0] or "application/octet-stream"
         self._send(HTTPStatus.OK, file.read_bytes(), ctype)
+
+    def _monitor(self) -> None:
+        token = self.app.monitor_token
+        if token:
+            given = self.headers.get("Authorization", "").removeprefix("Bearer ").strip()
+            if not hmac.compare_digest(given.encode(), token.encode()):
+                return self._json(HTTPStatus.UNAUTHORIZED, {"error": "monitor token required"})
+        query = dict(p.split("=", 1) for p in self.path.partition("?")[2].split("&") if "=" in p)
+        try:
+            window = int(query.get("window", "60"))
+            min_events = int(query.get("min_events", "20"))
+        except ValueError:
+            window = min_events = -1
+        if window not in MONITOR_WINDOWS or not 1 <= min_events <= 1000:
+            return self._json(
+                HTTPStatus.BAD_REQUEST,
+                {"error": f"window in {sorted(MONITOR_WINDOWS)} minutes, min_events 1-1000"},
+            )
+        self._json(HTTPStatus.OK, self.app.monitor(window, min_events))
 
     def _body_length(self, limit: int) -> int | None:
         """Content-Length if the request is JSON within ``limit`` bytes; else answers and None."""
@@ -246,13 +360,16 @@ def make_server(
     tfjs_dir: Path = TFJS_DIR,
     chat: llm.ChatConfig | None = None,
     limits: Limits | None = None,
+    monitor_token: str | None = None,
 ) -> ThreadingHTTPServer:
     for name in ("model.json", "preprocessing.json"):
         if not (model_dir / name).exists():
             raise FileNotFoundError(f"{model_dir / name} missing: run `make export-web` first")
     if not tfjs_dir.exists():
         raise FileNotFoundError(f"{tfjs_dir} missing: run `make web-setup` first")
-    app = App(model_dir, TelemetryStore.from_env(telemetry_path), tfjs_dir, chat, limits)
+    app = App(
+        model_dir, TelemetryStore.from_env(telemetry_path), tfjs_dir, chat, limits, monitor_token
+    )
     return ThreadingHTTPServer((host, port), partial(Handler, app=app))
 
 
@@ -309,8 +426,15 @@ def main(argv: list[str] | None = None) -> None:
             )
         )
     model_dir = find_web_model(models_root, args.model)
+    token = os.environ.get("PII_MONITOR_TOKEN", "").strip() or None
     server = make_server(
-        model_dir, telemetry, args.host, args.port, chat=chat, limits=Limits.from_env()
+        model_dir,
+        telemetry,
+        args.host,
+        args.port,
+        chat=chat,
+        limits=Limits.from_env(),
+        monitor_token=token,
     )
     log.info("Model %s, telemetry -> %s", model_dir.name, telemetry)
     host = "localhost" if args.host == "0.0.0.0" else args.host
@@ -319,6 +443,12 @@ def main(argv: list[str] | None = None) -> None:
         log.info("Chat demo: http://%s:%d/chat (LLM %s)", host, args.port, chat.describe())
     else:
         log.info("Chat demo disabled: set OPENROUTER_API_KEY in the environment or .env")
+    log.info(
+        "Monitoring dashboard: http://%s:%d/monitor%s",
+        host,
+        args.port,
+        " (needs PII_MONITOR_TOKEN)" if token else "",
+    )
     try:
         server.serve_forever()
     except KeyboardInterrupt:

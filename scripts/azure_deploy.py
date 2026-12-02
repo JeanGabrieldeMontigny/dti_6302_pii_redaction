@@ -44,7 +44,7 @@ sys.path.insert(0, str(ROOT))
 from src.serving.llm import load_dotenv  # noqa: E402
 from src.serving.server import find_web_model  # noqa: E402
 
-SECRET_ENV = ("OPENROUTER_API_KEY",)
+SECRET_ENV = ("OPENROUTER_API_KEY", "PII_MONITOR_TOKEN")  # stored as Container Apps secrets
 PASSTHROUGH_ENV = (
     "OPENROUTER_MODEL",
     "OPENROUTER_MODELS",
@@ -191,6 +191,12 @@ def deploy(a) -> None:
     secrets = [(k, os.environ.get(k, "").strip()) for k in SECRET_ENV]
     if not secrets[0][1]:
         print("warning: OPENROUTER_API_KEY not set: the chat will be disabled", file=sys.stderr)
+    if not secrets[1][1]:
+        print(
+            "warning: PII_MONITOR_TOKEN not set: the /monitor dashboard data is public "
+            "(statistics only)",
+            file=sys.stderr,
+        )
     secrets = [(k, v) for k, v in secrets if v]
     az = Az(a.dry_run, tuple(v for _, v in secrets))
 
