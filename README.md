@@ -411,12 +411,25 @@ Local Airflow state (SQLite metadata DB, logs, generated admin password) lives i
 (git-ignored).
 
 **Run evidence:** [`reports/pipeline/airflow_run.md`](reports/pipeline/airflow_run.md) records a
-full DAG run with E1 from clean commit `92db2c9` (`make airflow-run`, then
-`make airflow-report`). It lists every task with its upstream, state, try and allowed retries,
-and duration, plus the summary each task produced. All six tasks succeeded on the first try in
-115 s. The MLflow run is tagged with the Airflow run id, and E1 reproduced the committed metrics
-exactly (recall 0.5594, precision 0.9413). The run sent its reports to `artifacts/` (via
-`PII_CONFIG_OVERRIDES`), so the committed per-experiment evidence is unchanged.
+full DAG run triggered from the Airflow UI with the E1 config, from clean commit `29eea51`
+(`make airflow`, then `make airflow-report`). It lists every task with its upstream, state, try
+and allowed retries, and duration, plus the summary each task produced. All six tasks succeeded
+on the first try in 2 minutes. The MLflow run is tagged with the Airflow run id, and E1
+reproduced the committed metrics exactly (recall 0.5594, precision 0.9413). The run sent its
+reports to `artifacts/` (via `PII_CONFIG_OVERRIDES`), so the committed per-experiment evidence
+is unchanged.
+
+![The pipeline DAG in the Airflow UI after a successful run](reports/figures/airflow/03_graph.png)
+
+Screenshots of the same run in [`reports/figures/airflow/`](reports/figures/airflow/):
+
+- [the trigger form](reports/figures/airflow/01_trigger.png), with the DAG's `config` parameter;
+- [the DAG list](reports/figures/airflow/02_dags.png);
+- [the graph](reports/figures/airflow/03_graph.png);
+- [the run with its task instances](reports/figures/airflow/04_run_tasks.png): try numbers and
+  durations;
+- [the DAG overview](reports/figures/airflow/05_dag_overview.png): recent runs, no failures;
+- [the train task's log](reports/figures/airflow/06_train_log.png): epochs and losses.
 
 ## Training & experiment tracking
 
