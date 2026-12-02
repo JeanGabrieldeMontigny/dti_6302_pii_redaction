@@ -320,6 +320,22 @@ def test_web_image_files_are_enough_without_packages(tmp_path):
     assert proc.stdout.strip() == "e2-1234abcd"
 
 
+def test_deploy_image_files_are_in_the_build_context():
+    """The deploy target copies bundle files from artifacts/web_models: .dockerignore must not
+    exclude them (a missing file only fails at docker build time, e.g. during azure-deploy)."""
+    dockerfile = (ROOT / "docker" / "web.Dockerfile").read_text()
+    ignored = (ROOT / ".dockerignore").read_text().splitlines()
+    copied = {
+        Path(src).name
+        for line in dockerfile.splitlines()
+        if line.startswith("COPY artifacts/web_models/")
+        for src in line.split()[1:-1]
+    }
+    assert {"model.json", "monitoring_reference.json"} <= copied
+    for name in copied:
+        assert not any(rule.strip().endswith(name) for rule in ignored), name
+
+
 def test_latency_report_flags_the_target():
     from src.serving.latency import render_markdown
 

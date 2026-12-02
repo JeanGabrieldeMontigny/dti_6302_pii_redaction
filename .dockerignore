@@ -5,9 +5,10 @@
 data
 artifacts
 # ...except exported browser bundles, for the web image's `deploy` target (model baked in).
+# monitoring_reference.json (per-document counts, no text) feeds the /monitor dashboard;
+# parity_fixture.json holds validation text and stays out.
 !artifacts/web_models
 artifacts/web_models/**/parity_fixture.json
-artifacts/web_models/**/monitoring_reference.json
 mlartifacts
 mlflow.db
 mlruns
