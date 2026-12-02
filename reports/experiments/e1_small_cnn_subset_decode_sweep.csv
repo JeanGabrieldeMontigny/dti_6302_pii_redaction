@@ -1,4 +1,6 @@
 threshold,word_snap,detection_recall,char_precision,char_recall
+0.02,False,0.8856,0.4795,0.9579
+0.05,False,0.8272,0.6463,0.9328
 0.1,False,0.7688,0.7611,0.9097
 0.2,False,0.699,0.8535,0.8786
 0.3,False,0.6471,0.8968,0.8549
@@ -7,6 +9,8 @@ threshold,word_snap,detection_recall,char_precision,char_recall
 0.6,False,0.5085,0.955,0.7828
 0.7,False,0.4476,0.9664,0.7496
 0.8,False,0.3676,0.9764,0.7003
+0.02,True,0.9483,0.3144,0.981
+0.05,True,0.9286,0.4439,0.9653
 0.1,True,0.9052,0.5701,0.9514
 0.2,True,0.8673,0.703,0.9312
 0.3,True,0.8374,0.7807,0.9146

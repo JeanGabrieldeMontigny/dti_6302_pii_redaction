@@ -507,7 +507,8 @@ snap), registered as `pii-redactor@champion` by `make promote`
 - **Generalisation, not memorisation:** E2 catches 93.7% of PII values it never saw in training.
   Its memorisation gap (0.030) is only 0.017 above the regex baseline's.
 - **Reproducible:** retraining E2 from the same commit on the same machine reproduced every
-  metric exactly.
+  metric exactly. A fresh clone running only the documented commands reproduced the
+  data version and E1's metrics exactly ([`reports/reproducibility.md`](reports/reproducibility.md)).
 - Weakest labels with tuned decoding: occupation (0.85 recall), age (0.92) and education level
   (0.95) (see `reports/evaluation/e2_dilated_cnn_best_decode_validation.md`).
 
