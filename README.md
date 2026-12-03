@@ -529,14 +529,15 @@ snap), registered as `pii-redactor@champion` by `make promote`
 
 The champion's runs in the MLflow UI, in [`reports/figures/mlflow/`](reports/figures/mlflow/):
 
-- [its training run and three evaluation runs](reports/figures/mlflow/01_champion_runs.png);
+- [its training run and three evaluation runs](reports/figures/mlflow/01_champion_runs.png),
+  with their split, commit, clean-tree and data-version tags, decoding and headline metrics;
 - the training run: [overview](reports/figures/mlflow/02_run_overview.png) (commit, clean-tree
   and data-version tags), [parameters](reports/figures/mlflow/03_run_parameters.png),
   [loss curves](reports/figures/mlflow/04_loss_curves.png), and the
   [model card](reports/figures/mlflow/05_artifacts_model_card.png) and
   [decode sweep](reports/figures/mlflow/06_artifacts_decode_sweep.png) artifacts;
 - [default vs tuned decoding](reports/figures/mlflow/07_compare_decoding.png) compared on
-  validation;
+  validation, with both runs' lineage tags (source run, training commit);
 - the evaluations with tuned decoding on [validation](reports/figures/mlflow/08_eval_validation_tuned.png)
   and [test](reports/figures/mlflow/09_eval_test.png);
 - the [registered model](reports/figures/mlflow/10_registry_model.png) with its `@champion` alias.
