@@ -458,7 +458,7 @@ one per checkpoint or feature. The environment is locked with uv, so `make setup
 same 210 packages on every OS. A Makefile covers every common task, and `scripts\run.cmd` mirrors
 it on Windows.
 
-**Tool choices.** We tried to use few tools and justify each one. MLflow gives tracking and a
+**Tool choices.** MLflow gives tracking and a
 registry with no server to run. Airflow adds dependencies, retries and logs, but only wraps
 functions that also run without it. TensorFlow.js is the practical way to run Keras in a browser.
 Monitoring is custom because the useful signals are specific to this problem, and tools such as
