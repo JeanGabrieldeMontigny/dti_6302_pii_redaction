@@ -55,7 +55,7 @@ make serve MODEL=e2_dilated_cnn-c248229c    # → http://localhost:8000
 ```bash
 make data                                   # download (pinned revision) → validate → split → validate
 make baseline                               # regex baseline (E0)
-make train CONFIG=configs/experiments/e2_dilated_cnn.yaml   # ~13 min/epoch on CPU; E1 takes ~2 min
+make train CONFIG=configs/experiments/e2_dilated_cnn.yaml   # ~3hrs on CPU; E1 takes ~2 min
 make status                                 # epoch + ETA of a running training
 make compare                                # every model side by side → reports/experiments/
 make mlflow                                 # MLflow UI → http://localhost:5000
