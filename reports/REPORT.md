@@ -43,13 +43,13 @@ which are most of the entities. Our regex baseline redacts only a third of the P
 depends on context, which is what a learned model provides.
 
 **Why this is an MLOps problem.** The dataset has 200,000 documents and 55 labels with
-per-character targets. The model has to meet a latency budget on a device we don't control, and
-monitoring has to work without ever logging the text it monitors. These constraints, more than
+per-character targets. The model must meet a latency budget on devices which we don't control, and
+monitoring has to work without logging the text it monitors. These constraints, more than
 accuracy, drove most of our decisions.
 
 Figure 1 shows the whole system. A pipeline downloads and validates the data, trains and
 evaluates the models, and records everything in MLflow. The selected model is exported to
-TensorFlow.js and served by a small web server, locally, in Docker or on Azure. The browser runs
+TensorFlow.js and served by a small web server, in Docker or on Azure. The browser runs
 the model, sends only placeholders to the LLM, and sends text-free statistics back for monitoring,
 whose alerts lead back to retraining or a rollback.
 
@@ -451,8 +451,8 @@ then build the web Docker image, wait for its health check, run the browser smok
 the container, and check that telemetry reached the host.
 
 **Repository and environment.** The code is organised as reusable modules (`src/data`,
-`src/features`, `src/models`, `src/serving`, `src/monitoring`) with the pipeline in `pipelines/`,
-and the notebooks are exploration only. Data, models, MLflow files and secrets are excluded from
+`src/features`, `src/models`, `src/serving`, `src/monitoring`) with the pipeline in `pipelines/`.
+Data, models, MLflow files and secrets are excluded from
 Git, and pre-commit hooks block large files and private keys. Work happened on topic branches,
 one per checkpoint or feature. The environment is locked with uv, so `make setup` installs the
 same 210 packages on every OS. A Makefile covers every common task, and `scripts\run.cmd` mirrors
@@ -460,7 +460,7 @@ it on Windows.
 
 **Tool choices.** MLflow gives tracking and a
 registry with no server to run. Airflow adds dependencies, retries and logs, but only wraps
-functions that also run without it. TensorFlow.js is the practical way to run Keras in a browser.
+functions that also run without it. TensorFlow.js is the practical way to run the Keras model in a browser.
 Monitoring is custom because the useful signals are specific to this problem, and tools such as
 Evidently expect feature and prediction tables that we deliberately do not collect.
 
@@ -492,16 +492,24 @@ Evidently expect feature and prediction tables that we deliberately do not colle
   compile, and results vary slightly across hardware.
 - Nested PII is not supported, and monitoring cannot see a missed entity directly.
 
-**Future work.** Padding inputs to a few fixed sizes would remove the first-redaction stall. A
-WASM fallback would help devices without WebGL. Training on multilingual and Canadian data
-(French text, SINs, Canadian postal codes) would address the drift we demonstrated.
+**Future work.**
+
+- Padding inputs to a few fixed sizes would remove the first-redaction stall. A WASM fallback
+  would help devices without WebGL.
+- Training on multilingual and Canadian data (French text, SINs, Canadian postal codes) would
+  address the drift we demonstrated.
+- Get more useful monitoring signals by adding user feedback mechanisms for under and over
+  redaction, give the llm a tool to report under redaction.
+- Continuous delivery of the web app via GitHub actions.
+- Make a proof of concept for agentic AI use cases by running the redaction model in a coding
+  harness.
 
 **Lessons learned.**
 
 - A decoding threshold is a cheap lever. Tuning it raised recall more than a new loss function or
   a recurrent layer did, and it needed no retraining.
-- An operational constraint can decide between models. E3 was as accurate as E2 but 22 times
-  slower in the browser.
+- Accuracy is not always king. E3 performed slightly better than E2 but was not chosen because it
+  ran about 20x slower.
 - Simple rules about evidence pay off. The clean-commit rule caught a real problem and made every
   reported number traceable to a commit and a data version.
 
