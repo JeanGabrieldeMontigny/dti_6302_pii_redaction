@@ -236,7 +236,7 @@ MLflow.
 │   └── dags/               # Airflow DAG wrapping the same steps
 ├── tests/                  # unit, integration smoke and DAG tests
 ├── notebooks/              # exploration only; not the production workflow
-├── reports/                # REPORT.md (+ PDF), diagram, evidence (validation/, baseline/ generated)
+├── reports/                # REPORT.md (+ PDF, DOCX), diagram, evidence (validation/, baseline/ generated)
 └── .github/workflows/      # CI
 ```
 
@@ -291,7 +291,7 @@ available as `scripts\run.cmd <target>` (e.g. `scripts\run.cmd train -Config <pa
 | `make serve MODEL=...` | Web app on <http://localhost:8000>: in-browser redaction + telemetry collector |
 | `make web-docker-up MODEL=...` / `make web-docker-down` | The same web app in Docker (`docker/web.Dockerfile`; the exported model is mounted) |
 | `make monitor` / `make monitor-simulate MODEL=...` | Monitoring report over live telemetry / over a simulated week with a drift and a latency incident |
-| `make report` | Render the project report `reports/REPORT.md` to `reports/REPORT.pdf` (headless Chromium) |
+| `make report` | Render the project report `reports/REPORT.md` to `reports/REPORT.pdf` (headless Chromium) and `reports/REPORT.docx` |
 
 ## Architecture
 

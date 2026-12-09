@@ -58,8 +58,9 @@ airflow-run:  ## Run the DAG once in-process via `airflow dags test` (no schedul
 diagram:  ## Re-render reports/figures/architecture.png from the README's Mermaid diagram
 	node web/scripts/render_diagram.mjs README.md reports/figures/architecture.png
 
-report:  ## Render reports/REPORT.md to reports/REPORT.pdf (headless Chromium; needs network for marked)
+report:  ## Render reports/REPORT.md to reports/REPORT.pdf (headless Chromium; needs network) and REPORT.docx
 	node web/scripts/render_report.mjs reports/REPORT.md reports/REPORT.pdf
+	node web/scripts/render_report_docx.mjs reports/REPORT.md reports/REPORT.docx
 
 airflow-report:  ## reports/pipeline/airflow_run.md: tasks, retries and outputs of the latest airflow-run
 	uv run python -m pipelines.run_report
