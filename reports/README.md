@@ -1,6 +1,6 @@
 # Reports
 
-Project report, architecture diagram, and evidence.
+Architecture diagram and evidence. The final project report is in [`docs/final_report/`](../docs/final_report/).
 
 - `validation/` – data-validation reports written by the pipeline (`make data` / `make validate`):
   `raw_validation.*` (Hugging Face data as downloaded) and `processed_validation.*` (clean splits).

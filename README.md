@@ -7,6 +7,8 @@ Detecting personal information in prompts before it reaches the LLM provider.
 DTI 6302 – Machine Learning Operations · Fall 2026 · Prof. Mohammad Al Ridhawi
 Andrei Sburlan · Jean-Gabriel de Montigny
 
+**Final report:** [`docs/final_report/`](docs/final_report/) ([PDF](docs/final_report/DTI%206302%20-%20Final%20Report%20-%20PII%20Redaction.pdf) · [Word](docs/final_report/DTI%206302%20-%20Final%20Report%20-%20PII%20Redaction.docx)).
+
 ---
 
 ## Problem statement
@@ -236,7 +238,8 @@ MLflow.
 │   └── dags/               # Airflow DAG wrapping the same steps
 ├── tests/                  # unit, integration smoke and DAG tests
 ├── notebooks/              # exploration only; not the production workflow
-├── reports/                # project report, diagram, evidence (validation/, baseline/ generated)
+├── docs/final_report/      # final project report (PDF and Word)
+├── reports/                # diagram, evidence (validation/, baseline/ generated)
 └── .github/workflows/      # CI
 ```
 

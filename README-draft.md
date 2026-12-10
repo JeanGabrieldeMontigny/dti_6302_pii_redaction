@@ -13,8 +13,8 @@ tags PII spans (55 types) and runs client-side with TF.js. The server never sees
 **Live demo:** <https://pii-redaction-web.kindstone-a4b41926.canadacentral.azurecontainerapps.io/chat>
 (the first request after a quiet period takes a few seconds while the container starts).
 
-The full write-up (problem, data, experiments, monitoring, limitations) is the project report in
-[`reports/`](reports/). Every command in detail: [`docs/HOW_TO_RUN.md`](docs/HOW_TO_RUN.md).
+The full write-up (problem, data, experiments, monitoring, limitations) is the final report in
+[`docs/final_report/`](docs/final_report/) ([PDF](docs/final_report/DTI%206302%20-%20Final%20Report%20-%20PII%20Redaction.pdf) · [Word](docs/final_report/DTI%206302%20-%20Final%20Report%20-%20PII%20Redaction.docx)). Every command in detail: [`docs/HOW_TO_RUN.md`](docs/HOW_TO_RUN.md).
 
 ---
 
@@ -113,6 +113,7 @@ Nemotron-PII ─► data + validation ─► train (Keras) ─► evaluate ─�
 | `src/monitoring/` | telemetry schema, drift signals, alert report |
 | `pipelines/` | pipeline steps, CLI, Airflow DAG |
 | `web/` | browser app (no build step): redactor, chat, dashboard |
+| `docs/final_report/` | final project report (PDF and Word) |
 | `reports/` | committed evidence: validation, experiments, evaluation, monitoring |
 
 Tracking: MLflow (`mlflow.db`) records params, metrics, git commit, data version and hardware.
