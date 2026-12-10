@@ -11,6 +11,7 @@ Project report, architecture diagram, and evidence.
   set of files per experiment, same format as `baseline/`, plus the decoding sweep
   (`*_decode_sweep.{png,csv}`), the loss per epoch (`*_loss_curve.png`, `*_epoch_history.csv`)
   and `comparison.{md,csv}` (every model side by side).
-- `figures/` – figures for the report.
+- `figures/` – figures for the report. `web_redaction_*.png` are screenshots of the redaction page running the
+  selected model (sample prompts, tuned decoding).
 
 MLflow (`make mlflow`) holds the full run history; these files are the reviewable snapshot.
