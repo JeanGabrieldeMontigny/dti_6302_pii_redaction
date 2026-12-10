@@ -13,8 +13,8 @@ tags PII spans (55 types) and runs client-side with TF.js. The server never sees
 **Live demo:** <https://pii-redaction-web.kindstone-a4b41926.canadacentral.azurecontainerapps.io/chat>
 (the first request after a quiet period takes a few seconds while the container starts).
 
-The full write-up (problem, data, experiments, monitoring, limitations) is in
-[`reports/REPORT.md`](reports/REPORT.md). Every command in detail: [`docs/HOW_TO_RUN.md`](docs/HOW_TO_RUN.md).
+The full write-up (problem, data, experiments, monitoring, limitations) is the project report in
+[`reports/`](reports/). Every command in detail: [`docs/HOW_TO_RUN.md`](docs/HOW_TO_RUN.md).
 
 ---
 

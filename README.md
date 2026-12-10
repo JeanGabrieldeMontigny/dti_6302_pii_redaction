@@ -236,7 +236,7 @@ MLflow.
 │   └── dags/               # Airflow DAG wrapping the same steps
 ├── tests/                  # unit, integration smoke and DAG tests
 ├── notebooks/              # exploration only; not the production workflow
-├── reports/                # REPORT.md (+ PDF, DOCX), diagram, evidence (validation/, baseline/ generated)
+├── reports/                # project report, diagram, evidence (validation/, baseline/ generated)
 └── .github/workflows/      # CI
 ```
 

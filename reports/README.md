@@ -2,8 +2,6 @@
 
 Project report, architecture diagram, and evidence.
 
-- `REPORT.md` – the project report; `REPORT.pdf` and `REPORT.docx` are its renderings (`make report`).
-
 - `validation/` – data-validation reports written by the pipeline (`make data` / `make validate`):
   `raw_validation.*` (Hugging Face data as downloaded) and `processed_validation.*` (clean splits).
   JSON for machines, Markdown for review. Regenerated on every run.
