@@ -1,6 +1,6 @@
 # Reproducibility check: fresh clone
 
-A new clone of the GitHub branch, running only the documented commands (README → Common commands,
+A new clone of the GitHub branch, running only the documented commands (README → Quick start and Reproduce the ML pipeline,
 `docs/HOW_TO_RUN.md`), with no files copied from the working repository.
 
 | | |
