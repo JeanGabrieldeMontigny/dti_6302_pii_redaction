@@ -101,7 +101,7 @@ exist on every machine.
   `/api/monitor` under `python -S`. NumPy is only imported lazily in `redaction_stats`.
   The server uses `report.DEFAULT_THRESHOLDS`, which a test keeps equal to the config.
   `PII_MONITOR_TOKEN` protects the API.
-- **Architecture diagram:** Mermaid source in README (Architecture). `reports/figures/architecture.png`
+- **Architecture diagram:** Mermaid source in README (How it fits together). `reports/figures/architecture.png`
   is a render of it (`make diagram`: mermaid 11 in headless Chromium): re-render after editing
   the diagram.
 - **Chat demo** (`/chat`): `web/chat.html` + `web/src/chat.js`; numbered
@@ -141,7 +141,7 @@ commit, on data version `658e29cded93`. Results differ slightly across OS and ha
 **Selected model: E2 with tuned decoding**, `e2_dilated_cnn-c248229c`, threshold 0.05 + word
 snap. It is registered as `pii-redactor@champion` (`make promote`,
 `reports/registry/champion.json`) and exported with `make export-web DECODE=best`. Rationale:
-README → Model selection. Selection table: `reports/evaluation/validation/comparison.md`.
+final report, section 3.5. Selection table: `reports/evaluation/validation/comparison.md`.
 
 | Run | Validation recall | Char precision | Unseen recall (adj.) | Browser p95 GPU / software |
 | --- | --- | --- | --- | --- |

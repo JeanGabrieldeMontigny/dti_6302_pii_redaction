@@ -1,6 +1,6 @@
 # Reports
 
-Architecture diagram and evidence. The final project report is in [`docs/final_report/`](../docs/final_report/).
+Architecture diagram and evidence. The final project report is in [`docs/`](../docs/) ([PDF](../docs/DTI%206302-Final%20Report-PII%20Redaction.pdf)).
 
 - `validation/` – data-validation reports written by the pipeline (`make data` / `make validate`):
   `raw_validation.*` (Hugging Face data as downloaded) and `processed_validation.*` (clean splits).
